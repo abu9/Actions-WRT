@@ -22,12 +22,17 @@ function handle_conflict() {
     if [ -d "$localdir" ]; then
         if [ "$OVERWRITE_ALL" == "1" ]; then
             rm -rf "$localdir"
+        elif [ "$SKIP_ALL" == "1" ]; then
+            echo "Skipping $localdir"
+            return 1
         else
-            read -p "Directory $localdir already exists. Overwrite? (y/n/all): " choice
+            echo -n "Directory $localdir already exists. Overwrite? (yes/no/yes all/no all): "
+            read choice
             case "$choice" in
-                y|Y ) rm -rf "$localdir" ;;
-                n|N ) echo "Skipping $localdir"; return 1 ;;
-                all|ALL ) rm -rf "$localdir"; export OVERWRITE_ALL=1 ;;
+                yes|YES|y|Y ) rm -rf "$localdir" ;;
+                no|NO|n|N ) echo "Skipping $localdir"; return 1 ;;
+                "yes all"|"YES ALL"|"y all"|"Y ALL" ) rm -rf "$localdir"; export OVERWRITE_ALL=1 ;;
+                "no all"|"NO ALL"|"n all"|"N ALL" ) echo "Skipping $localdir"; export SKIP_ALL=1; return 1 ;;
                 * ) echo "Invalid choice"; return 1 ;;
             esac
         fi
@@ -39,16 +44,23 @@ function git_sparse_clone() {
     local branch="$1"
     local rurl="$2"
     local localdir="$3"
+    local tempdir="${localdir}_temp"
     shift 3
     handle_conflict "$localdir" || return 1
-    git clone -b "$branch" --depth 1 --filter=blob:none --sparse "$rurl" "$localdir"
+    echo "Cloning into temporary directory $tempdir"
+    git clone -b "$branch" --depth 1 --filter=blob:none --sparse "$rurl" "$tempdir" || { echo "Clone failed"; rm -rf "$tempdir"; return 1; }
     (
-        cd "$localdir" || exit
+        cd "$tempdir" || { echo "Failed to enter directory $tempdir"; rm -rf "$tempdir"; return 1; }
         git sparse-checkout init --cone
         git sparse-checkout set "$@"
-        mv -n "$@" ../
+        mkdir -p "../$localdir"
+        for path in "$@"; do
+            mkdir -p "../$localdir/$(dirname "$path")"
+            mv -n "$path" "../$localdir/$path"
+        done
     )
-    rm -rf "$localdir"
+    echo "Cleaning up temporary directory $tempdir"
+    rm -rf "$tempdir"
 }
 
 # Function to clone a git repository with depth 1 with conflict checking
