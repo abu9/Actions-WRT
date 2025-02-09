@@ -20,19 +20,20 @@
 function handle_conflict() {
     local localdir="$1"
     if [ -d "$localdir" ]; then
-        if (("$OVERWRITE_ALL" == "1")); then
+        if [ "$OVERWRITE_ALL" == "1" ]; then
             rm -rf "$localdir"
-        elif (("$SKIP_ALL" == "1")); then
+        elif [ "$SKIP_ALL" == "1" ]; then
             echo "Skipping $localdir"
             return 1
         else
-            echo -n "Directory $localdir already exists. Overwrite? (yes/no/yes all/no all): "
-            read choice
+            echo -n "Directory $localdir already exists. Overwrite? [Y] Yes  [A] Yes to All  [N] No  [L] No to All  [S] Suspend  [?] Help (default is \"Y\"): "
+            read -r choice
             case "$choice" in
-                yes|YES|y|Y ) rm -rf "$localdir" ;;
-                no|NO|n|N ) echo "Skipping $localdir"; return 1 ;;
-                "yes all"|"YES ALL"|"y all"|"Y ALL" ) rm -rf "$localdir"; export OVERWRITE_ALL=1 ;;
-                "no all"|"NO ALL"|"n all"|"N ALL" ) echo "Skipping $localdir"; export SKIP_ALL=1; return 1 ;;
+                Y|y ) rm -rf "$localdir" ;;
+                N|n ) echo "Skipping $localdir"; return 1 ;;
+                A|a ) rm -rf "$localdir"; export OVERWRITE_ALL=1 ;;
+                L|l ) echo "Skipping $localdir"; export SKIP_ALL=1; return 1 ;;
+                S|s ) echo "Suspending script"; exit 1 ;;
                 * ) echo "Invalid choice"; return 1 ;;
             esac
         fi
@@ -59,6 +60,7 @@ function git_sparse_clone() {
             mv -n "$path" "../$localdir/$path"
             # Update Makefile include paths if Makefile exists
             if [ -f "../$localdir/$path/Makefile" ]; then
+                # shellcheck disable=SC2016
                 sed -i 's|include ../../luci.mk|include $(TOPDIR)/feeds/luci/luci.mk|' "../$localdir/$path/Makefile"
             fi
         done
