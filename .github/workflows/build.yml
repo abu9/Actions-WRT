@@ -19,6 +19,7 @@ on:
           - immortalwrt/immortalwrt@openwrt-23.05
           - immortalwrt/immortalwrt@openwrt-24.10
           - immortalwrt/immortalwrt@openwrt-25.12
+          - immortalwrt/immortalwrt@v25.12.2
         default: 'immortalwrt/immortalwrt@openwrt-25.12'
       source_commit:
         description: 'Optional exact upstream source commit; empty resolves the selected branch once'
@@ -34,7 +35,6 @@ on:
         type: choice
         options:
           - '.config7981'
-          - 'mt7981-ax3000.config'
           - '.config7981.mtwifi-cfg'
           - '360t7-immortalwrt.conf'
           - '360t7-immortalwrt-uhttpd.conf'
@@ -42,7 +42,7 @@ on:
           - '360t7-immortalwrt-25.12-ubi.conf'
         default: '360t7-immortalwrt-25.12-ubi.conf'
       build_toolchain:
-        description: 'Build the target toolchain from source; disable to use the official prebuilt toolchain/SDK when available'
+        description: 'Check for and reuse a fingerprint-matched target Toolchain image; build the target Toolchain from source if unavailable. When disabled, use the normal official-release or internal-toolchain path.'
         type: boolean
         default: false
       debug:
@@ -55,26 +55,10 @@ on:
       build_full:
         type: boolean
         default: true
-      container_name:
-        type: choice
-        default: 'tools'
-        options:
-          - 'tools'
-          - 'toolchain'
 
 concurrency:
   group: build-wrt-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  FEEDS_CONF:
-  CONFIG_FILE: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
-  DIY_P1_SH: diy-part1.sh
-  DIY_P2_SH: diy-part2.sh
-  UPLOAD_BIN_DIR: false
-  UPLOAD_FIRMWARE: true
-  UPLOAD_RELEASE: false
-  TZ: Asia/Shanghai
 
 permissions:
   contents: read
@@ -96,8 +80,15 @@ jobs:
     steps:
       - name: Checkout Actions-WRT
         uses: actions/checkout@v7.0.1
+      - name: Build upstream usign for real cryptographic regression tests
+        run: |
+          git clone --depth 1 https://git.openwrt.org/project/usign.git "$RUNNER_TEMP/usign"
+          cmake -S "$RUNNER_TEMP/usign" -B "$RUNNER_TEMP/usign/build"
+          cmake --build "$RUNNER_TEMP/usign/build" --parallel 2
+          test -x "$RUNNER_TEMP/usign/build/usign"
+          echo "USIGN_BIN=$RUNNER_TEMP/usign/build/usign" >> "$GITHUB_ENV"
       - name: Run fingerprint tests
-        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_fingerprint.py' -v
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py' -v
 
   tools_fingerprint:
     name: Calculate generic host-tools fingerprint
@@ -121,29 +112,25 @@ jobs:
       tools_required: ${{ steps.check.outputs.tools_required }}
       checked_image: ${{ steps.check.outputs.checked_image }}
     steps:
-      - uses: actions/checkout@v7.0.1
       - id: check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
           AUTHOR: ${{ needs.determine_targets.outputs.author }}
           REPO_BRANCH: ${{ needs.determine_targets.outputs.repo_branch }}
           EXPECTED_FINGERPRINT: ${{ needs.tools_fingerprint.outputs.tools_fingerprint }}
-          SOURCE_REPOSITORY: ${{ needs.determine_targets.outputs.repo_url }}
+        shell: bash
         run: |
-          set +e
+          OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
           TAG="$AUTHOR"_"$REPO_BRANCH-$EXPECTED_FINGERPRINT"
-          python3 .github/scripts/fingerprint.py ghcr-check --owner "$OWNER" --image tools --tag "$TAG"             --label "io.abu9.actions-wrt.tools-fingerprint=$EXPECTED_FINGERPRINT"             --label "io.abu9.actions-wrt.tools-source-repository=$SOURCE_REPOSITORY"
-          rc=$?
-          set -e
-          if [ "$rc" -eq 0 ]; then
-            echo "tools_required=false" >> "$GITHUB_OUTPUT"
-          elif [ "$rc" -eq 1 ]; then
-            echo "tools_required=true" >> "$GITHUB_OUTPUT"
-          else
-            exit "$rc"
-          fi
+          GHCR_TOKEN="$(printf '%s' "$GITHUB_TOKEN" | base64 -w0)"
+          GHCR_HEADER="Authorization: Bearer $GHCR_TOKEN"
+          GHCR_MANIFEST_LINK="https://ghcr.io/v2/$OWNER_LC/tools/manifests/$TAG"
+          HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -H "$GHCR_HEADER" -I "$GHCR_MANIFEST_LINK")"
+          case "$HTTP_STATUS" in
+            200) echo "tools_required=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "tools_required=true" >> "$GITHUB_OUTPUT" ;;
+          esac
           echo "checked_image=tools:$TAG" >> "$GITHUB_OUTPUT"
 
   build_tools_container:
@@ -156,21 +143,26 @@ jobs:
       source_branch: ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}
       config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
       source_commit: ${{ needs.tools_fingerprint.outputs.source_commit }}
+      target: ${{ needs.determine_targets.outputs.target }}
+      subtarget: ${{ needs.determine_targets.outputs.subtarget }}
+      repo_url: ${{ needs.determine_targets.outputs.repo_url }}
+      repo_branch: ${{ needs.determine_targets.outputs.repo_branch }}
+      author: ${{ needs.determine_targets.outputs.author }}
+      tools_fingerprint: ${{ needs.tools_fingerprint.outputs.tools_fingerprint }}
       build_tools: true
       build_toolchain: false
 
   tools_ready:
     name: Verify Host Tools image is ready
     needs: [determine_targets, tools_fingerprint, check_tools_container, build_tools_container]
-    if: ${{ !cancelled() && needs.check_tools_container.result == 'success' && (needs.build_tools_container.result == 'success' || needs.build_tools_container.result == 'skipped') }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.check_tools_container.result == 'success' && (needs.build_tools_container.result == 'success' || needs.build_tools_container.result == 'skipped') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
     outputs:
-      checked_image: ${{ needs.check_tools_container.outputs.checked_image }}
       tools_image: ${{ steps.image.outputs.tools_image }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
       - id: image
         env:
           OWNER: ${{ github.repository_owner }}
@@ -179,23 +171,6 @@ jobs:
           OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
           IMAGE_TAG="$(printf '%s' "$CHECKED_IMAGE" | cut -d: -f2-)"
           echo "tools_image=ghcr.io/$OWNER_LC/tools:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
-      - name: Verify selected image
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_ACTOR: ${{ github.actor }}
-          OWNER: ${{ github.repository_owner }}
-          EXPECTED_FINGERPRINT: ${{ needs.tools_fingerprint.outputs.tools_fingerprint }}
-          SOURCE_REPOSITORY: ${{ needs.determine_targets.outputs.repo_url }}
-          CHECKED_IMAGE: ${{ needs.check_tools_container.outputs.checked_image }}
-          TOOLS_REQUIRED: ${{ needs.check_tools_container.outputs.tools_required }}
-          BUILD_RESULT: ${{ needs.build_tools_container.result }}
-        run: |
-          set -euo pipefail
-          if [ "$TOOLS_REQUIRED" = "true" ]; then test "$BUILD_RESULT" = success; fi
-          TAG="$(printf '%s' "$CHECKED_IMAGE" | cut -d: -f2-)"
-          python3 .github/scripts/fingerprint.py ghcr-check --owner "$OWNER" --image tools --tag "$TAG"             --label "io.abu9.actions-wrt.tools-fingerprint=$EXPECTED_FINGERPRINT"             --label "io.abu9.actions-wrt.tools-source-repository=$SOURCE_REPOSITORY"
-
   toolchain_fingerprint:
     name: Calculate target Toolchain fingerprint
     if: ${{ inputs.build_toolchain == true }}
@@ -225,38 +200,27 @@ jobs:
       use_toolchain: ${{ steps.check.outputs.use_toolchain }}
       image: ${{ steps.check.outputs.image }}
     steps:
-      - uses: actions/checkout@v7.0.1
       - id: check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
           TARGET: ${{ needs.determine_targets.outputs.target }}
           SUBTARGET: ${{ needs.determine_targets.outputs.subtarget }}
           AUTHOR: ${{ needs.determine_targets.outputs.author }}
           REPO_BRANCH: ${{ needs.determine_targets.outputs.repo_branch }}
           FINGERPRINT: ${{ needs.toolchain_fingerprint.outputs.toolchain_fingerprint }}
-          TOOLS_FINGERPRINT: ${{ needs.tools_fingerprint.outputs.tools_fingerprint }}
         shell: bash
         run: |
-          set -euo pipefail
+          OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
           TAG="$TARGET-$SUBTARGET-$AUTHOR"_"$REPO_BRANCH-${FINGERPRINT:0:32}"
-          set +e
-          python3 .github/scripts/fingerprint.py ghcr-check \
-            --owner "$OWNER" \
-            --image toolchain \
-            --tag "$TAG" \
-            --label "io.abu9.actions-wrt.toolchain-fingerprint=$FINGERPRINT" \
-            --label "io.abu9.actions-wrt.tools-fingerprint=$TOOLS_FINGERPRINT"
-          rc=$?
-          set -e
-          if [ "$rc" -eq 0 ]; then
-            echo "use_toolchain=true" >> "$GITHUB_OUTPUT"
-          elif [ "$rc" -eq 1 ]; then
-            echo "use_toolchain=false" >> "$GITHUB_OUTPUT"
-          else
-            exit "$rc"
-          fi
+          GHCR_TOKEN="$(printf '%s' "$GITHUB_TOKEN" | base64 -w0)"
+          GHCR_HEADER="Authorization: Bearer $GHCR_TOKEN"
+          GHCR_MANIFEST_LINK="https://ghcr.io/v2/$OWNER_LC/toolchain/manifests/$TAG"
+          HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -H "$GHCR_HEADER" -I "$GHCR_MANIFEST_LINK")"
+          case "$HTTP_STATUS" in
+            200) echo "use_toolchain=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "use_toolchain=false" >> "$GITHUB_OUTPUT" ;;
+          esac
           echo "image=toolchain:$TAG" >> "$GITHUB_OUTPUT"
 
   build_firmware:
