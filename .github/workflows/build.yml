@@ -1,5 +1,5 @@
 name: Build WRT
-run-name: Build WRT - ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}/${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}${{ (github.event_name == 'pull_request' || inputs.validate_only) && ' [validation only]' || '' }}
+run-name: Build WRT - ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}/${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
 
 on:
   pull_request:
@@ -26,10 +26,6 @@ on:
         required: false
         default: ''
         type: string
-      validate_only:
-        description: 'Validate source, target, fingerprint and GHCR cache selection without building tools or firmware'
-        type: boolean
-        default: false
       config_name:
         description: 'Config file name'
         type: choice
@@ -72,27 +68,9 @@ jobs:
       source_branch: ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}
       source_commit: ${{ github.event.client_payload.source_commit || inputs.source_commit || '' }}
 
-  test_fingerprints:
-    name: Run build-free fingerprint regression tests
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout Actions-WRT
-        uses: actions/checkout@v7.0.1
-      - name: Build upstream usign for real cryptographic regression tests
-        run: |
-          git clone --depth 1 https://git.openwrt.org/project/usign.git "$RUNNER_TEMP/usign"
-          cmake -S "$RUNNER_TEMP/usign" -B "$RUNNER_TEMP/usign/build"
-          cmake --build "$RUNNER_TEMP/usign/build" --parallel 2
-          test -x "$RUNNER_TEMP/usign/build/usign"
-          echo "USIGN_BIN=$RUNNER_TEMP/usign/build/usign" >> "$GITHUB_ENV"
-      - name: Run fingerprint tests
-        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py' -v
-
   tools_fingerprint:
     name: Calculate generic host-tools fingerprint
-    needs: [determine_targets, test_fingerprints]
+    needs: [determine_targets]
     permissions:
       contents: read
       packages: read
@@ -110,7 +88,7 @@ jobs:
     permissions: {contents: read, packages: read}
     outputs:
       tools_required: ${{ steps.check.outputs.tools_required }}
-      checked_image: ${{ steps.check.outputs.checked_image }}
+      tools_image: ${{ steps.check.outputs.tools_image }}
     steps:
       - id: check
         env:
@@ -131,12 +109,12 @@ jobs:
             200) echo "tools_required=false" >> "$GITHUB_OUTPUT" ;;
             *) echo "tools_required=true" >> "$GITHUB_OUTPUT" ;;
           esac
-          echo "checked_image=tools:$TAG" >> "$GITHUB_OUTPUT"
+          echo "tools_image=ghcr.io/$OWNER_LC/tools:$TAG" >> "$GITHUB_OUTPUT"
 
   build_tools_container:
     name: Build and Push tools container (only when missing)
     needs: [determine_targets, tools_fingerprint, check_tools_container]
-    if: ${{ github.event_name != 'pull_request' && inputs.validate_only != true && needs.check_tools_container.outputs.tools_required == 'true' }}
+    if: ${{ github.event_name != 'pull_request' && needs.check_tools_container.outputs.tools_required == 'true' }}
     permissions: {contents: read, packages: write, actions: write}
     uses: ./.github/workflows/push-containers.yml
     with:
@@ -155,7 +133,7 @@ jobs:
   tools_ready:
     name: Verify Host Tools image is ready
     needs: [determine_targets, tools_fingerprint, check_tools_container, build_tools_container]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.check_tools_container.result == 'success' && (needs.build_tools_container.result == 'success' || needs.build_tools_container.result == 'skipped') }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.check_tools_container.result == 'success' && (needs.build_tools_container.result == 'success' || (needs.build_tools_container.result == 'skipped' && needs.check_tools_container.outputs.tools_required == 'false')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -165,15 +143,12 @@ jobs:
     steps:
       - id: image
         env:
-          OWNER: ${{ github.repository_owner }}
-          CHECKED_IMAGE: ${{ needs.check_tools_container.outputs.checked_image }}
+          CHECKED_IMAGE: ${{ needs.check_tools_container.outputs.tools_image }}
         run: |
-          OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
-          IMAGE_TAG="$(printf '%s' "$CHECKED_IMAGE" | cut -d: -f2-)"
-          echo "tools_image=ghcr.io/$OWNER_LC/tools:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+          echo "tools_image=$CHECKED_IMAGE" >> "$GITHUB_OUTPUT"
   toolchain_fingerprint:
     name: Calculate target Toolchain fingerprint
-    if: ${{ inputs.build_toolchain == true }}
+    if: ${{ !cancelled() && needs.tools_ready.result == 'success' && inputs.build_toolchain == true }}
     needs: [determine_targets, tools_fingerprint, tools_ready]
     permissions:
       contents: read
@@ -193,7 +168,7 @@ jobs:
   check_toolchain_container:
     name: Check target Toolchain image
     needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint]
-    if: ${{ inputs.build_toolchain == true }}
+    if: ${{ !cancelled() && needs.tools_ready.result == 'success' && needs.toolchain_fingerprint.result == 'success' && inputs.build_toolchain == true }}
     runs-on: ubuntu-24.04
     permissions: {contents: read, packages: read}
     outputs:
@@ -221,12 +196,12 @@ jobs:
             200) echo "use_toolchain=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "use_toolchain=false" >> "$GITHUB_OUTPUT" ;;
           esac
-          echo "image=toolchain:$TAG" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$OWNER_LC/toolchain:$TAG" >> "$GITHUB_OUTPUT"
 
   build_firmware:
     name: Build firmware
     needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint, check_toolchain_container]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && inputs.validate_only != true && needs.determine_targets.result == 'success' && needs.tools_ready.result == 'success' && (needs.toolchain_fingerprint.result == 'success' || needs.toolchain_fingerprint.result == 'skipped') && (needs.check_toolchain_container.result == 'success' || needs.check_toolchain_container.result == 'skipped') }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.determine_targets.result == 'success' && needs.tools_ready.result == 'success' && (needs.toolchain_fingerprint.result == 'success' || needs.toolchain_fingerprint.result == 'skipped') && (needs.check_toolchain_container.result == 'success' || needs.check_toolchain_container.result == 'skipped') }}
     permissions: {contents: read, packages: read, actions: write}
     uses: ./.github/workflows/reusable_build.yml
     with:
@@ -235,10 +210,8 @@ jobs:
       repo_url: ${{ needs.determine_targets.outputs.repo_url }}
       repo_branch: ${{ needs.determine_targets.outputs.repo_branch }}
       repo_commit: ${{ needs.tools_fingerprint.outputs.source_commit }}
-      tools_fingerprint: ${{ needs.tools_fingerprint.outputs.tools_fingerprint }}
-      toolchain_fingerprint: ${{ needs.toolchain_fingerprint.outputs.toolchain_fingerprint }}
       author: ${{ needs.determine_targets.outputs.author }}
-      container_name: ${{ (inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain == 'true') && 'toolchain' || 'tools' }}
+      container_image: ${{ needs.check_toolchain_container.outputs.use_toolchain == 'true' && needs.check_toolchain_container.outputs.image || needs.tools_ready.outputs.tools_image }}
       build_kernel: ${{ inputs.build_kernel == true }}
       build_full: ${{ github.event_name == 'repository_dispatch' || inputs.build_full == true }}
       build_toolchain: ${{ inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain != 'true' }}

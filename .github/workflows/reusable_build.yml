@@ -3,8 +3,6 @@ name: Build sub target
 
 on:
   workflow_call:
-    secrets:
-      coverity_api_token:
     outputs:
       ccache_tag:
         value: ${{ jobs.setup_build.outputs.ccache_tag }}
@@ -12,17 +10,16 @@ on:
         value: ${{ jobs.build.outputs.push}}
     
     inputs:
-      container_name:
+      container_image:
+        description: 'Exact verified container image reference selected by the calling workflow'
+        required: true
         type: string
-        default: tools
       target:
         required: true
         type: string
       subtarget:
         required: true
         type: string
-      testing:
-        type: boolean
       build_toolchain:
         type: boolean
       build_full:
@@ -37,26 +34,6 @@ on:
         type: boolean
       build_all_boards:
         type: boolean
-      use_openwrt_container:
-        type: boolean
-        # default: true
-      coverity_project_name:
-        type: string
-        default: OpenWrt
-      coverity_check_packages:
-        type: string
-      coverity_compiler_template_list:
-        type: string
-        default: >-
-          arm-openwrt-linux-gcc
-      coverity_force_compile_packages:
-        type: string
-        default: >-
-          curl
-          libnl
-          mbedtls
-          wolfssl
-          openssl
       build_external_toolchain:
         type: boolean
       upload_external_toolchain:
@@ -83,17 +60,6 @@ on:
       repo_commit:
         type: string
         default: ''
-      tools_fingerprint:
-        type: string
-        default: ''
-      use_prebuilt_tools_artifact:
-        description: 'Use the same-run Host Tools artifact instead of a published tools image'
-        type: boolean
-        default: false
-      toolchain_fingerprint:
-        description: 'Full verified target Toolchain content fingerprint'
-        type: string
-        default: ''
       author:
         required: true
         type: string
@@ -114,8 +80,8 @@ jobs:
     name: Set up build ${{ inputs.target }}/${{ inputs.subtarget }}
     runs-on: ubuntu-24.04
     outputs:
-      container: ${{ steps.determine_container.outputs.container }}
-      ccache_tag: ${{ steps.determine_container_name.outputs.ccache_tag }}
+      container: ${{ inputs.container_image }}
+      ccache_tag: ${{ steps.determine_ccache_info.outputs.ccache_tag }}
       ccache_name: ${{ steps.determine_ccache_info.outputs.ccache_name }}      
       device_name: ${{ steps.get_info.outputs.device_name }}
       file_date: ${{ steps.get_info.outputs.file_date }}
@@ -143,81 +109,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
-      - name: Set lower case owner name
-        id: lower_owner
-        run: |
-          OWNER_LC=$(echo "${{ github.repository_owner }}" \
-            | tr '[:upper:]' '[:lower:]')
-
-          if [ "${{ inputs.use_openwrt_container }}" = "true" ]; then
-            OWNER_LC=openwrt
-          fi
-
-          echo "owner_lc=$OWNER_LC" >> $GITHUB_OUTPUT
-
-      # Per branch tools container tag
-      # By default stick to latest
-      # For official test targetting openwrt stable branch
-      # Get the branch or parse the tag and push dedicated tools containers
-      # For local test to use the correct container for stable release testing
-      # you need to use for the branch name a prefix of openwrt-[0-9][0-9].[0-9][0-9]-
-      - name: Determine container name
-        id: determine_container_name
+      - name: Determine ccache info
+        id: determine_ccache_info
         env:
           TARGET: ${{ inputs.target }}
           SUBTARGET: ${{ inputs.subtarget }}
           AUTHOR: ${{ inputs.author }}
           REPO_BRANCH: ${{ inputs.repo_branch }}
-          REQUESTED_CONTAINER: ${{ inputs.container_name }}
-          TOOLS_FINGERPRINT: ${{ inputs.tools_fingerprint }}
-          TOOLCHAIN_FINGERPRINT: ${{ inputs.toolchain_fingerprint }}
+          CCACHE_TYPE: ${{ inputs.ccache_type }}
         shell: bash
         run: |
-          CONTAINER_NAME="$REQUESTED_CONTAINER"
-          CONTAINER_TAG="${AUTHOR}_${REPO_BRANCH}"
-
-          # Include target/subtarget so same-branch caches from other devices
-          # cannot outrank same-target fallback caches.
-          CCACHE_TAG="$TARGET-$SUBTARGET-$CONTAINER_TAG"
-
-          if [ "$CONTAINER_NAME" = "toolchain" ]; then
-            if [ -z "$TOOLCHAIN_FINGERPRINT" ]; then
-              echo "No target Toolchain fingerprint supplied; refusing to select a target toolchain image."
-              exit 1
-            fi
-            TOOLCHAIN_BASE_TAG="$TARGET-$SUBTARGET-$CONTAINER_TAG"
-            CCACHE_TAG="$TOOLCHAIN_BASE_TAG"
-            CONTAINER_TAG="$TOOLCHAIN_BASE_TAG-${TOOLCHAIN_FINGERPRINT:0:32}"
-          fi
-
-          # The generic Host Tools image is selected with its content fingerprint.
-          if [ "$CONTAINER_NAME" = "tools" ]; then
-            if [ -z "$TOOLS_FINGERPRINT" ]; then
-              echo "No Host Tools fingerprint supplied." >&2
-              exit 1
-            fi
-            CONTAINER_TAG="${CONTAINER_TAG}-${TOOLS_FINGERPRINT}"
-          fi
-
-          echo "Container to use: $CONTAINER_NAME:$CONTAINER_TAG"
-          echo "container_tag=$CONTAINER_TAG" >> "$GITHUB_OUTPUT"
+          CCACHE_TAG="${TARGET}-${SUBTARGET}-${AUTHOR}_${REPO_BRANCH}"
           echo "ccache_tag=$CCACHE_TAG" >> "$GITHUB_OUTPUT"
-          echo "container_name=$CONTAINER_NAME:$CONTAINER_TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Determine container
-        id: determine_container
-        shell: bash
-        run: |
-          if [ "${{ inputs.use_prebuilt_tools_artifact }}" = "true" ]; then
-            echo "container=openwrt/buildbot/buildworker-v3.11.8:v23" >> "$GITHUB_OUTPUT"
-          else
-            echo "container=${{ steps.lower_owner.outputs.owner_lc }}/${{ steps.determine_container_name.outputs.container_name }}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Determine ccache info
-        id: determine_ccache_info
-        run: |
-          echo "ccache_name=ccache-${{ inputs.ccache_type }}-${{ steps.determine_container_name.outputs.ccache_tag }}" >> $GITHUB_OUTPUT
+          echo "ccache_name=ccache-$CCACHE_TYPE-$CCACHE_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Get info
         id: get_info
@@ -242,10 +146,10 @@ jobs:
   check:
     name: Check packages for ${{ inputs.target }}/${{ inputs.subtarget }}
     needs: setup_build
-    if: inputs.check == true && ( github.event_name == 'push' || inputs.check_packages_list != '' )
+    if: inputs.check == true && inputs.check_packages_list != ''
     runs-on: ubuntu-24.04
 
-    container: ghcr.io/${{ needs.setup_build.outputs.container }}
+    container: ${{ needs.setup_build.outputs.container }}
 
     permissions:
       contents: read
@@ -313,12 +217,11 @@ jobs:
       - name: Download and check packages
         if: inputs.build_all_modules == true || inputs.build_all_kmods == true || inputs.build_full == true
         env:
-          EVENT_NAME: ${{ github.event_name }}
           CHECK_PACKAGES_LIST: ${{ inputs.check_packages_list }}
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
         working-directory: openwrt
         run: |
-          if [ "$EVENT_NAME" = "push" ] || [ "$CHECK_PACKAGES_LIST" = "all" ]; then
+          if [ "$CHECK_PACKAGES_LIST" = "all" ]; then
             make package/download package/check FIXUP=1 -j"$(nproc)" BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
           elif [ -n "$CHECK_PACKAGES_LIST" ]; then
             read -r -a packages <<< "$CHECK_PACKAGES_LIST"
@@ -362,7 +265,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ inputs.target }}-${{ inputs.subtarget }}${{ inputs.testing == true && '-testing' || '' }}-packages-fixed
+          name: ${{ inputs.target }}-${{ inputs.subtarget }}-packages-fixed
           path: openwrt/packages-fixed
 
   build:
@@ -372,7 +275,7 @@ jobs:
     outputs:
       push: ${{ steps.setoutput.outputs.push }}
 
-    container: ghcr.io/${{ needs.setup_build.outputs.container }}
+    container: ${{ needs.setup_build.outputs.container }}
 
     permissions:
       contents: read
@@ -389,21 +292,6 @@ jobs:
           repository: ${{ inputs.repo_url }}
           ref: ${{ inputs.repo_commit != '' && inputs.repo_commit || inputs.repo_branch }}
           path: openwrt
-
-      - name: Download prebuilt Host Tools artifact
-        if: inputs.use_prebuilt_tools_artifact == true
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: linux-buildbot-prebuilt-tools
-
-      - name: Prepare prebuilt Host Tools directory
-        if: inputs.use_prebuilt_tools_artifact == true
-        run: install -d -o buildbot -g buildbot /prebuilt_tools
-
-      - name: Extract prebuilt Host Tools artifact
-        if: inputs.use_prebuilt_tools_artifact == true
-        shell: su buildbot -c "sh -e {0}"
-        run: tar -xf tools.tar -C /prebuilt_tools
 
       - name: Parse toolchain file
         if: inputs.build_toolchain == false
@@ -556,10 +444,77 @@ jobs:
           AUTHOR: ${{ inputs.author }}
         shell: bash
         run: |
-          set -eo pipefail
+          set -euo pipefail
           KEYRING_DIR="$GITHUB_WORKSPACE/.ci-keyring"
-          RELEASE_KEY_MATERIAL="$(bash "$GITHUB_WORKSPACE/.github/scripts/verify-release-index.sh" resolve "$AUTHOR" "$GITHUB_WORKSPACE/openwrt" "$KEYRING_DIR" "$GITHUB_ENV")"
+          case "$AUTHOR" in
+            immortalwrt) EXPECTED_KEYRING_ORIGIN=https://github.com/immortalwrt/keyring ;;
+            openwrt) EXPECTED_KEYRING_ORIGIN=https://github.com/openwrt/keyring ;;
+            *) echo "No trusted signing-keyring repository mapping for '$AUTHOR'." >&2; exit 1 ;;
+          esac
+
+          test -d "$KEYRING_DIR/.git" || {
+            echo "Official $AUTHOR keyring checkout is missing: $KEYRING_DIR" >&2
+            exit 1
+          }
+          ACTUAL_KEYRING_ORIGIN="$(git -C "$KEYRING_DIR" remote get-url origin 2>/dev/null || true)"
+          case "$ACTUAL_KEYRING_ORIGIN" in
+            "$EXPECTED_KEYRING_ORIGIN"|"$EXPECTED_KEYRING_ORIGIN.git") ;;
+            *)
+              echo "Unexpected $AUTHOR keyring origin: ${ACTUAL_KEYRING_ORIGIN:-<missing>}" >&2
+              echo "Expected: $EXPECTED_KEYRING_ORIGIN" >&2
+              exit 1
+              ;;
+          esac
           KEYRING_COMMIT="$(git -C "$KEYRING_DIR" rev-parse HEAD)"
+          [[ "$KEYRING_COMMIT" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "Unable to resolve the checked-out $AUTHOR keyring commit." >&2
+            exit 1
+          }
+
+          KEYRING_USIGN_KEY=""
+          KEYRING_GPG_DIR=""
+          case "$AUTHOR" in
+            immortalwrt)
+              KEYRING_MAKEFILE="$GITHUB_WORKSPACE/openwrt/package/system/openwrt-keyring/Makefile"
+              test -f "$KEYRING_MAKEFILE" || {
+                echo "ImmortalWrt openwrt-keyring Makefile is missing: $KEYRING_MAKEFILE" >&2
+                exit 1
+              }
+              mapfile -t USIGN_KEY_IDS < <(
+                grep -oE 'usign/[0-9a-f]{16}' "$KEYRING_MAKEFILE" |
+                  cut -d/ -f2 |
+                  sort -u
+              )
+              [[ ${#USIGN_KEY_IDS[@]} -eq 1 ]] || {
+                echo "Expected exactly one ImmortalWrt usign release key ID in the source keyring Makefile." >&2
+                exit 1
+              }
+              KEYRING_USIGN_KEY="$KEYRING_DIR/usign/${USIGN_KEY_IDS[0]}"
+              test -s "$KEYRING_USIGN_KEY" || {
+                echo "The selected ImmortalWrt key is not present in the official keyring checkout: $KEYRING_USIGN_KEY" >&2
+                exit 1
+              }
+              ;;
+            openwrt)
+              KEYRING_GPG_DIR="$KEYRING_DIR/gpg"
+              for KEY in CD54E82DADB3684D.asc 0x1D53D1877742E911.asc 626471F1.asc; do
+                test -s "$KEYRING_GPG_DIR/$KEY" || {
+                  echo "Required OpenWrt GPG key is missing from the official keyring checkout: $KEYRING_GPG_DIR/$KEY" >&2
+                  exit 1
+                }
+              done
+              ;;
+          esac
+          case "$AUTHOR" in
+            immortalwrt) RELEASE_KEY_MATERIAL="$KEYRING_USIGN_KEY" ;;
+            openwrt) RELEASE_KEY_MATERIAL="$KEYRING_GPG_DIR" ;;
+          esac
+          {
+            printf 'KEYRING_DIR=%s\n' "$KEYRING_DIR"
+            printf 'KEYRING_COMMIT=%s\n' "$KEYRING_COMMIT"
+            printf 'KEYRING_USIGN_KEY=%s\n' "$KEYRING_USIGN_KEY"
+            printf 'KEYRING_GPG_DIR=%s\n' "$KEYRING_GPG_DIR"
+          } >> "$GITHUB_ENV"
           echo "Resolved $AUTHOR official keyring commit $KEYRING_COMMIT; release verification material: $RELEASE_KEY_MATERIAL"
 
       - name: Fix permission
@@ -570,9 +525,17 @@ jobs:
         working-directory: openwrt
         run: |
           mkdir -p staging_dir build_dir
+          test -d /prebuilt_tools/staging_dir/host
+          test -d /prebuilt_tools/build_dir/host
           ln -s /prebuilt_tools/staging_dir/host staging_dir/host
           ln -s /prebuilt_tools/build_dir/host build_dir/host
-          ./scripts/ext-tools.sh --refresh
+          test -d staging_dir/host
+          test -d build_dir/host
+
+      - name: Refresh upstream external tools
+        shell: su buildbot -c "sh -e {0}"
+        working-directory: openwrt
+        run: ./scripts/ext-tools.sh --refresh
       - name: Prepare custom scripts
         if: inputs.build_full == true
         shell: su buildbot -c "sh -e {0}"
@@ -620,12 +583,13 @@ jobs:
             ccache-${{ inputs.ccache_type }}-
 
       - name: Prepare usign host verifier
-        if: inputs.build_toolchain == false && (steps.parse-toolchain.outputs.toolchain-type == 'external_toolchain' || steps.parse-toolchain.outputs.toolchain-type == 'external_sdk')
+        if: inputs.author == 'immortalwrt' && inputs.build_toolchain == false && (steps.parse-toolchain.outputs.toolchain-type == 'external_toolchain' || steps.parse-toolchain.outputs.toolchain-type == 'external_sdk')
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         env:
           TARGET: ${{ inputs.target }}
           SUBTARGET: ${{ inputs.subtarget }}
+          HOST_USE_NINJA: '1'
         run: |
           set -e
           # OpenWrt's config tools require a usable terminal type when
@@ -640,7 +604,7 @@ jobs:
             echo "CONFIG_TARGET_${TARGET}=y" >> .config
             echo "CONFIG_TARGET_${TARGET}_${SUBTARGET}=y" >> .config
             make defconfig
-            make package/system/usign/host/compile -j"$(nproc)" BUILD_LOG=1 || {
+            make HOST_USE_NINJA="$HOST_USE_NINJA" package/system/usign/host/compile -j"$(nproc)" BUILD_LOG=1 || {
               ret=$?
               bash ../.github/scripts/show_build_failures.sh
               exit "$ret"
@@ -657,7 +621,7 @@ jobs:
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
         working-directory: openwrt
         run: |
-          set -eo pipefail
+          set -euo pipefail
 
           TARGET_PATH="$DOWNLOADSERVER/$TOOLCHAIN_PATH/targets/$TARGET/$SUBTARGET"
           curl --fail --silent --show-error --location --retry 3 "$TARGET_PATH/$TOOLCHAIN_ARCHIVE" -o "$TOOLCHAIN_ARCHIVE"
@@ -672,7 +636,46 @@ jobs:
 
           # Authenticate the complete checksum index first, then use the
           # upstream OpenWrt checksum command to verify the downloaded archive.
-          bash ../.github/scripts/verify-release-index.sh verify "$AUTHOR" staging_dir/host/bin/usign "$KEYRING_USIGN_KEY" "$KEYRING_GPG_DIR" sha256sums "$SIGNATURE_FILE"
+          test -s sha256sums || {
+            echo "Signed checksum index is missing or empty: sha256sums" >&2
+            exit 1
+          }
+          test -s "$SIGNATURE_FILE" || {
+            echo "Checksum index signature is missing or empty: $SIGNATURE_FILE" >&2
+            exit 1
+          }
+          case "$AUTHOR" in
+            immortalwrt)
+              test -x staging_dir/host/bin/usign || {
+                echo "usign verifier is missing or not executable: staging_dir/host/bin/usign" >&2
+                exit 1
+              }
+              test -s "$KEYRING_USIGN_KEY" || {
+                echo "usign public key is missing or empty: $KEYRING_USIGN_KEY" >&2
+                exit 1
+              }
+              staging_dir/host/bin/usign -V -m sha256sums -p "$KEYRING_USIGN_KEY" -x "$SIGNATURE_FILE"
+              ;;
+            openwrt)
+              test -d "$KEYRING_GPG_DIR" || {
+                echo "OpenWrt GPG keyring directory is missing: $KEYRING_GPG_DIR" >&2
+                exit 1
+              }
+              GNUPG_HOME="$(mktemp -d)"
+              trap 'rm -rf "$GNUPG_HOME"' EXIT
+              chmod 700 "$GNUPG_HOME"
+              gpg --homedir "$GNUPG_HOME" --batch --no-tty --import \
+                "$KEYRING_GPG_DIR/CD54E82DADB3684D.asc" \
+                "$KEYRING_GPG_DIR/0x1D53D1877742E911.asc" \
+                "$KEYRING_GPG_DIR/626471F1.asc"
+              gpg --homedir "$GNUPG_HOME" --batch --no-tty --with-fingerprint \
+                --verify "$SIGNATURE_FILE" sha256sums
+              ;;
+            *)
+              echo "No release signature verifier for '$AUTHOR'." >&2
+              exit 1
+              ;;
+          esac
           CHECKSUM_OUTPUT="$(sha256sum --check --ignore-missing sha256sums)"
           printf '%s\n' "$CHECKSUM_OUTPUT"
           if ! grep -Fq "$TOOLCHAIN_ARCHIVE: OK" <<<"$CHECKSUM_OUTPUT"; then
@@ -701,7 +704,11 @@ jobs:
         env:
           REPO_URL: ${{ inputs.repo_url }}
         run: |
-          ${GITHUB_WORKSPACE}/diy-part2.sh
+          # Resolve the workspace inside this shell rather than relying on inherited
+          # runner-only environment variables such as GITHUB_WORKSPACE.
+          GITHUB_WORKSPACE="$(cd .. && pwd)"
+          export GITHUB_WORKSPACE
+          bash "$GITHUB_WORKSPACE/diy-part2.sh"
 
 
       - name: Setup configuration
@@ -713,14 +720,6 @@ jobs:
           set -eo pipefail
           test -f "$CONFIG_NAME"
           cp -f -- "$CONFIG_NAME" openwrt/.config
-
-
-      - name: Configure testing kernel
-        if: inputs.testing == true
-        shell: su buildbot -c "sh -e {0}"
-        working-directory: openwrt
-        run: |
-          echo CONFIG_TESTING_KERNEL=y >> .config
 
 
       - name: Configure all kernel modules
@@ -772,66 +771,6 @@ jobs:
           echo CONFIG_CCACHE=y >> .config
 
 
-      - name: Configure external toolchain in container
-        if: inputs.build_toolchain == false && steps.parse-toolchain.outputs.toolchain-type == 'external_container'
-        env:
-          TARGET: ${{ inputs.target }}
-          SUBTARGET: ${{ inputs.subtarget }}
-        shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
-        working-directory: openwrt
-        run: |
-          echo CONFIG_DEVEL=y >> .config
-          echo CONFIG_AUTOREMOVE=y >> .config
-
-          mapfile -t toolchain_roots < <(
-            find -H /external-toolchain -mindepth 1 -maxdepth 1 -type d -name '*wrt-toolchain*' -print
-          )
-          if [ "${#toolchain_roots[@]}" -ne 1 ]; then
-            echo "Expected exactly one external toolchain root, found ${#toolchain_roots[@]}." >&2
-            printf '%s\n' "${toolchain_roots[@]}" >&2
-            exit 1
-          fi
-          mapfile -t toolchain_dirs < <(
-            find -H "${toolchain_roots[0]}" -mindepth 1 -maxdepth 1 -type d -name 'toolchain-*' -print
-          )
-          if [ "${#toolchain_dirs[@]}" -ne 1 ]; then
-            echo "Expected exactly one external toolchain directory, found ${#toolchain_dirs[@]}." >&2
-            printf '%s\n' "${toolchain_dirs[@]}" >&2
-            exit 1
-          fi
-
-          ./scripts/ext-toolchain.sh \
-            --toolchain "${toolchain_dirs[0]}" \
-            --overwrite-config \
-            --config "$TARGET/$SUBTARGET"
-
-
-      - name: Configure external toolchain
-        if: inputs.build_toolchain == false && steps.parse-toolchain.outputs.toolchain-type == 'external_toolchain'
-        env:
-          TARGET: ${{ inputs.target }}
-          SUBTARGET: ${{ inputs.subtarget }}
-        shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
-        working-directory: openwrt
-        run: |
-          echo CONFIG_DEVEL=y >> .config
-          echo CONFIG_AUTOREMOVE=y >> .config
-
-          mapfile -t toolchain_dirs < <(
-            find -H "$TOOLCHAIN_FILE" -mindepth 1 -maxdepth 1 -type d -name 'toolchain-*' -print
-          )
-          if [ "${#toolchain_dirs[@]}" -ne 1 ]; then
-            echo "Expected exactly one external toolchain directory, found ${#toolchain_dirs[@]}." >&2
-            printf '%s\n' "${toolchain_dirs[@]}" >&2
-            exit 1
-          fi
-
-          ./scripts/ext-toolchain.sh \
-            --toolchain "${toolchain_dirs[0]}" \
-            --overwrite-config \
-            --config "$TARGET/$SUBTARGET"
-
-
       - name: Adapt external sdk to external toolchain format
         if: inputs.build_toolchain == false && steps.parse-toolchain.outputs.toolchain-type == 'external_sdk'
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
@@ -873,22 +812,47 @@ jobs:
           done
 
 
-      - name: Configure external toolchain with sdk
-        if: inputs.build_toolchain == false && steps.parse-toolchain.outputs.toolchain-type == 'external_sdk'
+      - name: Configure external toolchain
+        if: inputs.build_toolchain == false && (steps.parse-toolchain.outputs.toolchain-type == 'external_container' || steps.parse-toolchain.outputs.toolchain-type == 'external_toolchain' || steps.parse-toolchain.outputs.toolchain-type == 'external_sdk')
         env:
           TARGET: ${{ inputs.target }}
           SUBTARGET: ${{ inputs.subtarget }}
+          TOOLCHAIN_TYPE: ${{ steps.parse-toolchain.outputs.toolchain-type }}
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
         working-directory: openwrt
         run: |
           echo CONFIG_DEVEL=y >> .config
           echo CONFIG_AUTOREMOVE=y >> .config
 
+          case "$TOOLCHAIN_TYPE" in
+            external_container)
+              mapfile -t toolchain_roots < <(
+                find -H /external-toolchain -mindepth 1 -maxdepth 1 -type d -name '*wrt-toolchain*' -print
+              )
+              if [ "${#toolchain_roots[@]}" -ne 1 ]; then
+                echo "Expected exactly one external toolchain root, found ${#toolchain_roots[@]}." >&2
+                printf '%s\n' "${toolchain_roots[@]}" >&2
+                exit 1
+              fi
+              TOOLCHAIN_PARENT="${toolchain_roots[0]}"
+              ;;
+            external_toolchain)
+              TOOLCHAIN_PARENT="$TOOLCHAIN_FILE"
+              ;;
+            external_sdk)
+              TOOLCHAIN_PARENT="$TOOLCHAIN_FILE/staging_dir"
+              ;;
+            *)
+              echo "Unsupported external toolchain type: $TOOLCHAIN_TYPE" >&2
+              exit 1
+              ;;
+          esac
+
           mapfile -t toolchain_dirs < <(
-            find -H "$TOOLCHAIN_FILE/staging_dir" -mindepth 1 -maxdepth 1 -type d -name 'toolchain-*' -print
+            find -H "$TOOLCHAIN_PARENT" -mindepth 1 -maxdepth 1 -type d -name 'toolchain-*' -print
           )
           if [ "${#toolchain_dirs[@]}" -ne 1 ]; then
-            echo "Expected exactly one SDK toolchain directory, found ${#toolchain_dirs[@]}." >&2
+            echo "Expected exactly one $TOOLCHAIN_TYPE toolchain directory, found ${#toolchain_dirs[@]}." >&2
             printf '%s\n' "${toolchain_dirs[@]}" >&2
             exit 1
           fi
@@ -927,10 +891,15 @@ jobs:
 
 
       - name: Build toolchain
+        env:
+          INPUTS_BUILD_TOOLCHAIN: ${{ inputs.build_toolchain }}
+          TOOLCHAIN_TYPE: ${{ steps.parse-toolchain.outputs.toolchain-type }}
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
-          make toolchain/install -j$(nproc) BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
+          if [ "$INPUTS_BUILD_TOOLCHAIN" = "true" ] || [ "$TOOLCHAIN_TYPE" = "internal" ]; then
+            make toolchain/install -j"$(nproc)" BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
+          fi
 
 
       - name: Setup Debug Session
@@ -1010,105 +979,13 @@ jobs:
           make target/toolchain/compile -j$(nproc) BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
 
 
-      - name: Coverity prepare toolchain
-        if: inputs.coverity_check_packages != ''
-        env:
-          COVERITY_API_TOKEN: ${{ secrets.coverity_api_token }}
-          COVERITY_PROJECT_NAME: ${{ inputs.coverity_project_name }}
-          COVERITY_COMPILER_TEMPLATE_LIST: ${{ inputs.coverity_compiler_template_list }}
-        shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
-        working-directory: openwrt
-        run: |
-          wget -q https://scan.coverity.com/download/linux64 --post-data "token=$COVERITY_API_TOKEN&project=$COVERITY_PROJECT_NAME" -O coverity.tar.gz
-          wget -q https://scan.coverity.com/download/linux64 --post-data "token=$COVERITY_API_TOKEN&project=$COVERITY_PROJECT_NAME&md5=1" -O coverity.tar.gz.md5
-          echo ' coverity.tar.gz' >> coverity.tar.gz.md5
-          md5sum -c coverity.tar.gz.md5
-
-          mkdir cov-analysis-linux64
-          tar xzf coverity.tar.gz --strip 1 -C cov-analysis-linux64
-          export PATH="$(pwd)/cov-analysis-linux64/bin:$PATH"
-
-          read -r -a compiler_templates <<< "$COVERITY_COMPILER_TEMPLATE_LIST"
-          for template in "${compiler_templates[@]}"; do
-            if [[ ! "$template" =~ ^[[:alnum:]_.+-]+$ ]]; then
-              echo "Invalid Coverity compiler template: $template" >&2
-              exit 1
-            fi
-            cov-configure --template --comptype gcc --compiler "$template"
-          done
-
-
-      - name: Clean and recompile packages with Coverity toolchain
-        if: inputs.coverity_check_packages != ''
-        env:
-          COVERITY_CHECK_PACKAGES: ${{ inputs.coverity_check_packages }}
-          COVERITY_FORCE_COMPILE_PACKAGES: ${{ inputs.coverity_force_compile_packages }}
-        shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
-        working-directory: openwrt
-        run: |
-          read -r -a coverity_check_packages <<< "$COVERITY_CHECK_PACKAGES"
-          read -r -a coverity_force_compile_packages <<< "$COVERITY_FORCE_COMPILE_PACKAGES"
-          if [ "${#coverity_check_packages[@]}" -eq 0 ]; then
-            echo "coverity_check_packages did not contain any package names." >&2
-            exit 1
-          fi
-          clean_targets=()
-          compile_targets=()
-          force_compile_targets=()
-          for package in "${coverity_check_packages[@]}" "${coverity_force_compile_packages[@]}"; do
-            if [[ ! "$package" =~ ^[[:alnum:]][[:alnum:]_.+-]*$ ]]; then
-              echo "Invalid Coverity package name: $package" >&2
-              exit 1
-            fi
-          done
-          for package in "${coverity_check_packages[@]}"; do
-            clean_targets+=("package/$package/clean")
-            compile_targets+=("package/$package/compile")
-          done
-          for package in "${coverity_force_compile_packages[@]}"; do
-            force_compile_targets+=("package/$package/compile")
-          done
-
-          make -j"$(nproc)" BUILD_LOG=1 "${clean_targets[@]}" || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
-          if [ "${#force_compile_targets[@]}" -gt 0 ]; then
-            make -j"$(nproc)" BUILD_LOG=1 "${force_compile_targets[@]}" || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
-          fi
-
-          export PATH="$(pwd)/cov-analysis-linux64/bin:$PATH"
-          cov-build --dir cov-int make -j"$(nproc)" BUILD_LOG=1 "${compile_targets[@]}" || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
-
-
-      - name: Upload build to Coverity for analysis
-        if: inputs.coverity_check_packages != ''
-        env:
-          COVERITY_API_TOKEN: ${{ secrets.coverity_api_token }}
-          COVERITY_PROJECT_NAME: ${{ inputs.coverity_project_name }}
-          REPO_BRANCH: ${{ inputs.repo_branch }}
-          SOURCE_COMMIT: ${{ github.sha }}
-        shell: su buildbot -c "sh -e {0}"
-        working-directory: openwrt
-        run: |
-          tar czf cov-int.tar.gz ./cov-int
-          curl \
-            --form token="$COVERITY_API_TOKEN" \
-            --form email="contact@openwrt.org" \
-            --form file=@cov-int.tar.gz \
-            --form version="$REPO_BRANCH-$SOURCE_COMMIT" \
-            --form description="OpenWrt $REPO_BRANCH-$SOURCE_COMMIT" \
-            "https://scan.coverity.com/builds?project=$COVERITY_PROJECT_NAME"
-
 
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ inputs.target }}-${{ inputs.subtarget }}${{ inputs.testing == true && '-testing' || '' }}-logs
+          name: ${{ inputs.target }}-${{ inputs.subtarget }}-logs
           path: "openwrt/logs"
-
-      - name: Cleanup dl/build_dir/staging_dir to make some space
-        working-directory: openwrt
-        if: github.event_name == 'push'
-        run: rm -rf dl build_dir staging_dir
 
       - name: Delete already present ccache cache
         if: steps.restore-ccache-cache.outputs.cache-hit == 'true' && inputs.use_ccache_cache == true
@@ -1128,7 +1005,7 @@ jobs:
           key: ${{ steps.restore-ccache-cache.outputs.cache-primary-key }}
 
       - name: Archive ccache
-        if: inputs.use_ccache_cache == true  && inputs.upload_ccache_cache == true
+        if: inputs.use_ccache_cache == true && inputs.upload_ccache_cache == true
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
@@ -1139,7 +1016,7 @@ jobs:
         if: inputs.use_ccache_cache == true && inputs.upload_ccache_cache == true
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ inputs.target }}-${{ inputs.subtarget }}${{ inputs.testing == true && '-testing' || '' }}-ccache-cache
+          name: ${{ inputs.target }}-${{ inputs.subtarget }}-ccache-cache
           path: openwrt/${{ needs.setup_build.outputs.ccache_name }}.tar
           retention-days: 1
 
