@@ -20,6 +20,7 @@ on:
           - immortalwrt/immortalwrt@openwrt-24.10
           - immortalwrt/immortalwrt@openwrt-25.12
           - immortalwrt/immortalwrt@v25.12.2
+          - fxfall/ZWRT@next
         default: 'immortalwrt/immortalwrt@openwrt-25.12'
       source_commit:
         description: 'Optional exact upstream source commit; empty resolves the selected branch once'
@@ -36,6 +37,7 @@ on:
           - '360t7-immortalwrt-uhttpd.conf'
           - '360t7-immortalwrt-24.10.conf'
           - '360t7-immortalwrt-25.12-ubi.conf'
+          - 'sk-d840n-zwrt.conf'
         default: '360t7-immortalwrt-25.12-ubi.conf'
       build_toolchain:
         description: 'Check for and reuse a fingerprint-matched target Toolchain image; build the target Toolchain from source if unavailable. When disabled, use the normal official-release or internal-toolchain path.'
