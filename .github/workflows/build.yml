@@ -19,7 +19,6 @@ on:
           - immortalwrt/immortalwrt@openwrt-23.05
           - immortalwrt/immortalwrt@openwrt-24.10
           - pbs05/ponwrt@master
-          - pbs05/ponwrt@master
           - immortalwrt/immortalwrt@v25.12.2
         default: 'pbs05/ponwrt@master'
       source_commit:
@@ -36,7 +35,6 @@ on:
           - '360t7-immortalwrt.conf'
           - '360t7-immortalwrt-uhttpd.conf'
           - '360t7-immortalwrt-24.10.conf'
-          - 'nokia-xg-040g-md-ponwrt.conf'
           - 'nokia-xg-040g-md-ponwrt.conf'
         default: 'nokia-xg-040g-md-ponwrt.conf'
       build_toolchain:
