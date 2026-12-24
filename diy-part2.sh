@@ -11,6 +11,13 @@
 #
 
 
+# ZWRT pins its own package feed, whose vlmcsd Makefile already contains
+# the TARGET_CC_NOCACHE fix. Do not apply the generic feed patch here.
+if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
+    echo "ZWRT source detected; skipping generic feed patch."
+    exit 0
+fi
+
 # ./scripts/feeds update
 # ./scripts/feeds uninstall luci-app-fileassistant zerotier cloudflared golang
 # ./scripts/feeds install -p immortal_pkg -f golang zerotier cloudflared luci-app-filebrowser
