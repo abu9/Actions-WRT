@@ -24,5 +24,5 @@ if [[ "${REPO_URL:-}" == "pbs05/ponwrt" ]]; then
     echo "PonWrt source detected; skipping generic vlmcsd patch."
 else
     #fix vlmcsd compile issue with ccache and external-toolchain
-patch -p1 -d feeds/packages <../patchs/vlmcsd.patch
+    patch -p1 -d feeds/packages <../patchs/vlmcsd.patch
 fi
