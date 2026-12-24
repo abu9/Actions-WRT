@@ -10,6 +10,13 @@
 # Description: OpenWrt DIY script part 1 (Before Update feeds)
 #
 
+# PonWrt owns its packages, LuCI, PON driver and userspace feeds.
+# Do not inject the generic Actions-WRT custom feed into its feed graph.
+if [[ "${REPO_URL:-}" == "pbs05/ponwrt" ]]; then
+    echo "PonWrt source detected; skipping generic custom-feed injection."
+    exit 0
+fi
+
 # Uncomment a feed source
 # sed -i 's/^#\(.*helloworld\)/\1/' feeds.conf.default
 
