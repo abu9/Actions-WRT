@@ -10,6 +10,13 @@
 # Description: OpenWrt DIY script part 1 (Before Update feeds)
 #
 
+# ZWRT maintains its own pinned packages/LuCI feeds and already carries the
+# vlmcsd build fix; keep its feed graph untouched for reproducible builds.
+if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
+    echo "ZWRT source detected; skipping generic custom-feed injection."
+    exit 0
+fi
+
 # Uncomment a feed source
 # sed -i 's/^#\(.*helloworld\)/\1/' feeds.conf.default
 
