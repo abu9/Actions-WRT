@@ -1,5 +1,5 @@
 name: Build WRT
-run-name: Build WRT - ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}/${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
+run-name: Build WRT - ${{ github.event.client_payload.source_branch || inputs.source_branch || 'fxfall/ZWRT@next' }}/${{ github.event.client_payload.config_name || inputs.config_name || 'sk-d840n-zwrt.conf' }}
 
 on:
   pull_request:
@@ -18,10 +18,10 @@ on:
           - coolsnowwolf/lede@master
           - immortalwrt/immortalwrt@openwrt-23.05
           - immortalwrt/immortalwrt@openwrt-24.10
-          - immortalwrt/immortalwrt@openwrt-25.12
+          - fxfall/ZWRT@next
           - immortalwrt/immortalwrt@v25.12.2
           - fxfall/ZWRT@next
-        default: 'immortalwrt/immortalwrt@openwrt-25.12'
+        default: 'fxfall/ZWRT@next'
       source_commit:
         description: 'Optional exact upstream source commit; empty resolves the selected branch once'
         required: false
@@ -36,9 +36,9 @@ on:
           - '360t7-immortalwrt.conf'
           - '360t7-immortalwrt-uhttpd.conf'
           - '360t7-immortalwrt-24.10.conf'
-          - '360t7-immortalwrt-25.12-ubi.conf'
           - 'sk-d840n-zwrt.conf'
-        default: '360t7-immortalwrt-25.12-ubi.conf'
+          - 'sk-d840n-zwrt.conf'
+        default: 'sk-d840n-zwrt.conf'
       build_toolchain:
         description: 'Check for and reuse a fingerprint-matched target Toolchain image; build the target Toolchain from source if unavailable. When disabled, use the normal official-release or internal-toolchain path.'
         type: boolean
@@ -66,8 +66,8 @@ jobs:
     name: Get target info
     uses: ./.github/workflows/determine-targets.yml
     with:
-      config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
-      source_branch: ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}
+      config_name: ${{ github.event.client_payload.config_name || inputs.config_name || 'sk-d840n-zwrt.conf' }}
+      source_branch: ${{ github.event.client_payload.source_branch || inputs.source_branch || 'fxfall/ZWRT@next' }}
       source_commit: ${{ github.event.client_payload.source_commit || inputs.source_commit || '' }}
 
   tools_fingerprint:
@@ -120,8 +120,8 @@ jobs:
     permissions: {contents: read, packages: write, actions: write}
     uses: ./.github/workflows/push-containers.yml
     with:
-      source_branch: ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}
-      config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
+      source_branch: ${{ github.event.client_payload.source_branch || inputs.source_branch || 'fxfall/ZWRT@next' }}
+      config_name: ${{ github.event.client_payload.config_name || inputs.config_name || 'sk-d840n-zwrt.conf' }}
       source_commit: ${{ needs.tools_fingerprint.outputs.source_commit }}
       target: ${{ needs.determine_targets.outputs.target }}
       subtarget: ${{ needs.determine_targets.outputs.subtarget }}
@@ -218,7 +218,7 @@ jobs:
       build_full: ${{ github.event_name == 'repository_dispatch' || inputs.build_full == true }}
       build_toolchain: ${{ inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain != 'true' }}
       debug: ${{ inputs.debug == true }}
-      config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
+      config_name: ${{ github.event.client_payload.config_name || inputs.config_name || 'sk-d840n-zwrt.conf' }}
       ccache_type: packages
       use_ccache_cache: ${{ github.event_name == 'repository_dispatch' || inputs.use_ccache_cache == true }}
       check: true
