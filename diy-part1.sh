@@ -10,12 +10,6 @@
 # Description: OpenWrt DIY script part 1 (Before Update feeds)
 #
 
-# ZWRT maintains its own pinned packages/LuCI feeds and already carries the
-# vlmcsd build fix; keep its feed graph untouched for reproducible builds.
-if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
-    echo "ZWRT source detected; skipping generic custom-feed injection."
-    exit 0
-fi
 
 # Uncomment a feed source
 # sed -i 's/^#\(.*helloworld\)/\1/' feeds.conf.default
@@ -93,6 +87,19 @@ fi
 
 # Create custom feed directory and navigate into it
 mkdir -p "$custom_feed_path" && cd "$custom_feed_path" || exit
+
+# ZWRT: add only the missing log-viewer application.
+# The other generic customfeed entries overlap with ZWRT's pinned feeds,
+# while the Perl overlay is only needed for the external-toolchain path.
+if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
+    custom_feed_path="$PWD/customfeed"
+    if ! grep -q "src-link custom $custom_feed_path" feeds.conf.default; then
+        sed -i "1isrc-link custom $custom_feed_path" feeds.conf.default
+    fi
+    mkdir -p "$custom_feed_path" && cd "$custom_feed_path" || exit
+    git_clone https://github.com/gSpotx2f/luci-app-log
+    exit 0
+fi
 
 # Clone specific packages and luci applications sparsely
 git_sparse_clone master "https://github.com/immortalwrt/packages" "main_pkgs" lang/perl # fix perl compile issue with external-toolchain
