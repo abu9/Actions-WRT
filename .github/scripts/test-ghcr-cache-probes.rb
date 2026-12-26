@@ -133,6 +133,11 @@ fail!("firmware does not consume published Toolchain image output") unless
 fail!("firmware still forces internal Toolchain build after successful publish") unless
   fw_inputs["build_toolchain"].include?("needs.build_target_toolchain_container.result != 'success'")
 
+caller_permissions = build_call.fetch("permissions")
+push_permissions = publisher.fetch("jobs").fetch("push-target-toolchain").fetch("permissions")
+fail!("caller does not grant packages: write to publisher workflow") unless caller_permissions["packages"] == "write"
+fail!("publisher job does not grant packages: write") unless push_permissions["packages"] == "write"
+
 publisher_build = publisher.fetch("jobs").fetch("build-target-toolchain").fetch("with")
 fail!("publisher does not export external Toolchain archive") unless
   publisher_build["build_external_toolchain"] == true &&
