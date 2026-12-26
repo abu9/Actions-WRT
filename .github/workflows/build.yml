@@ -186,22 +186,79 @@ jobs:
           FINGERPRINT: ${{ needs.toolchain_fingerprint.outputs.toolchain_fingerprint }}
         shell: bash
         run: |
+          set -euo pipefail
           OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
           TAG="$TARGET-$SUBTARGET-$AUTHOR"_"$REPO_BRANCH-${FINGERPRINT:0:32}"
           GHCR_TOKEN="$(printf '%s' "$GITHUB_TOKEN" | base64 -w0)"
           GHCR_HEADER="Authorization: Bearer $GHCR_TOKEN"
           GHCR_MANIFEST_LINK="https://ghcr.io/v2/$OWNER_LC/toolchain/manifests/$TAG"
-          HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -H "$GHCR_HEADER" -I "$GHCR_MANIFEST_LINK")"
-          case "$HTTP_STATUS" in
-            200) echo "use_toolchain=true" >> "$GITHUB_OUTPUT" ;;
-            *) echo "use_toolchain=false" >> "$GITHUB_OUTPUT" ;;
-          esac
-          echo "image=ghcr.io/$OWNER_LC/toolchain:$TAG" >> "$GITHUB_OUTPUT"
 
+          for attempt in 1 2 3 4 5; do
+            if HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 -H "$GHCR_HEADER" -I "$GHCR_MANIFEST_LINK")"; then
+              case "$HTTP_STATUS" in
+                200)
+                  echo "use_toolchain=true" >> "$GITHUB_OUTPUT"
+                  echo "Target Toolchain cache hit: HTTP 200"
+                  ;;
+                404)
+                  echo "use_toolchain=false" >> "$GITHUB_OUTPUT"
+                  echo "Target Toolchain cache miss: HTTP 404"
+                  ;;
+                401|403)
+                  echo "::error::GHCR authentication/permission failure: HTTP $HTTP_STATUS"
+                  exit 1
+                  ;;
+                429|5??)
+                  if [ "$attempt" -lt 5 ]; then
+                    echo "Transient GHCR response HTTP $HTTP_STATUS (attempt $attempt/5); retrying..." >&2
+                    sleep 3
+                    continue
+                  fi
+                  echo "::error::GHCR remained unavailable after retries: HTTP $HTTP_STATUS"
+                  exit 1
+                  ;;
+                *)
+                  echo "::error::Unexpected GHCR response: HTTP $HTTP_STATUS"
+                  exit 1
+                  ;;
+              esac
+              echo "image=ghcr.io/$OWNER_LC/toolchain:$TAG" >> "$GITHUB_OUTPUT"
+              exit 0
+            else
+              CURL_STATUS=$?
+              if [ "$attempt" -lt 5 ]; then
+                echo "GHCR request failed (curl exit $CURL_STATUS, attempt $attempt/5); retrying..." >&2
+                sleep 3
+              else
+                echo "::error::GHCR request failed after retries (curl exit $CURL_STATUS)"
+                exit "$CURL_STATUS"
+              fi
+            fi
+          done
+
+  build_target_toolchain_container:
+    name: Build and publish Target Toolchain image (only when missing)
+    needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint, check_toolchain_container]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && inputs.build_toolchain == true && needs.check_toolchain_container.result == 'success' && needs.check_toolchain_container.outputs.use_toolchain != 'true' }}
+    permissions: {contents: read, packages: write, actions: write}
+    uses: ./.github/workflows/push-containers.yml
+    with:
+      source_branch: ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}
+      config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
+      source_commit: ${{ needs.tools_fingerprint.outputs.source_commit }}
+      target: ${{ needs.determine_targets.outputs.target }}
+      subtarget: ${{ needs.determine_targets.outputs.subtarget }}
+      repo_url: ${{ needs.determine_targets.outputs.repo_url }}
+      repo_branch: ${{ needs.determine_targets.outputs.repo_branch }}
+      author: ${{ needs.determine_targets.outputs.author }}
+      tools_fingerprint: ${{ needs.tools_fingerprint.outputs.tools_fingerprint }}
+      build_tools: false
+      build_toolchain: true
+      use_ccache_cache: ${{ github.event_name == 'repository_dispatch' || inputs.use_ccache_cache == true }}
   build_firmware:
     name: Build firmware
-    needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint, check_toolchain_container]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.determine_targets.result == 'success' && needs.tools_ready.result == 'success' && (needs.toolchain_fingerprint.result == 'success' || needs.toolchain_fingerprint.result == 'skipped') && (needs.check_toolchain_container.result == 'success' || needs.check_toolchain_container.result == 'skipped') }}
+    needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint, check_toolchain_container, build_target_toolchain_container]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.determine_targets.result == 'success' && needs.tools_ready.result == 'success' && (needs.toolchain_fingerprint.result == 'success' || needs.toolchain_fingerprint.result == 'skipped') && (needs.check_toolchain_container.result == 'success' || needs.check_toolchain_container.result == 'skipped') && (needs.build_target_toolchain_container.result == 'success' || needs.build_target_toolchain_container.result == 'skipped') }}
     permissions: {contents: read, packages: read, actions: write}
     uses: ./.github/workflows/reusable_build.yml
     with:
@@ -211,10 +268,10 @@ jobs:
       repo_branch: ${{ needs.determine_targets.outputs.repo_branch }}
       repo_commit: ${{ needs.tools_fingerprint.outputs.source_commit }}
       author: ${{ needs.determine_targets.outputs.author }}
-      container_image: ${{ needs.check_toolchain_container.outputs.use_toolchain == 'true' && needs.check_toolchain_container.outputs.image || needs.tools_ready.outputs.tools_image }}
+      container_image: ${{ needs.check_toolchain_container.outputs.use_toolchain == 'true' && needs.check_toolchain_container.outputs.image || needs.build_target_toolchain_container.outputs.toolchain_image || needs.tools_ready.outputs.tools_image }}
       build_kernel: ${{ inputs.build_kernel == true }}
       build_full: ${{ github.event_name == 'repository_dispatch' || inputs.build_full == true }}
-      build_toolchain: ${{ inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain != 'true' }}
+      build_toolchain: ${{ inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain != 'true' && needs.build_target_toolchain_container.result != 'success' }}
       debug: ${{ inputs.debug == true }}
       config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
       ccache_type: packages
