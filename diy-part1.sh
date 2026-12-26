@@ -10,12 +10,7 @@
 # Description: OpenWrt DIY script part 1 (Before Update feeds)
 #
 
-# ZWRT maintains its own pinned packages/LuCI feeds and already carries the
-# vlmcsd build fix; keep its feed graph untouched for reproducible builds.
-if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
-    echo "ZWRT source detected; skipping generic custom-feed injection."
-    exit 0
-fi
+# ZWRT uses its pinned upstream feeds plus the local custom feed below.
 
 # Uncomment a feed source
 # sed -i 's/^#\(.*helloworld\)/\1/' feeds.conf.default
@@ -100,8 +95,13 @@ git_sparse_clone master "https://github.com/immortalwrt/luci" "main_luci" applic
 
 # Clone additional luci applications
 git_clone https://github.com/tty228/luci-app-wechatpush 
-git_clone https://github.com/stevenjoezhang/luci-app-adguardhome
+git_clone https://github.com/MinimaxFlora/luci-app-adguardhome
 git_clone https://github.com/gSpotx2f/luci-app-log
+
+# Add the ZWRT IPTV-RS packages to the custom feed.
+if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
+    git_clone https://github.com/abu9/iptv-rs
+fi
 
 # Apply specific patches based on the repository URL
 case $REPO_URL in
