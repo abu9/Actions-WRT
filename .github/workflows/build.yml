@@ -93,23 +93,63 @@ jobs:
       - id: check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
           AUTHOR: ${{ needs.determine_targets.outputs.author }}
           REPO_BRANCH: ${{ needs.determine_targets.outputs.repo_branch }}
           EXPECTED_FINGERPRINT: ${{ needs.tools_fingerprint.outputs.tools_fingerprint }}
         shell: bash
         run: |
+          set -euo pipefail
           OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
           TAG="$AUTHOR"_"$REPO_BRANCH-$EXPECTED_FINGERPRINT"
-          GHCR_TOKEN="$(printf '%s' "$GITHUB_TOKEN" | base64 -w0)"
+          GHCR_TOKEN_RESPONSE="$(curl -fsS --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 --user "$GITHUB_ACTOR:$GITHUB_TOKEN" --get --data-urlencode "service=ghcr.io" --data-urlencode "scope=repository:$OWNER_LC/tools:pull" https://ghcr.io/token)"
+          GHCR_TOKEN="$(jq -er '.token // .access_token' <<< "$GHCR_TOKEN_RESPONSE")"
           GHCR_HEADER="Authorization: Bearer $GHCR_TOKEN"
           GHCR_MANIFEST_LINK="https://ghcr.io/v2/$OWNER_LC/tools/manifests/$TAG"
-          HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -H "$GHCR_HEADER" -I "$GHCR_MANIFEST_LINK")"
-          case "$HTTP_STATUS" in
-            200) echo "tools_required=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "tools_required=true" >> "$GITHUB_OUTPUT" ;;
-          esac
-          echo "tools_image=ghcr.io/$OWNER_LC/tools:$TAG" >> "$GITHUB_OUTPUT"
+
+          for attempt in 1 2 3 4 5; do
+            if HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 -H "$GHCR_HEADER" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" -I "$GHCR_MANIFEST_LINK")"; then
+              case "$HTTP_STATUS" in
+                200)
+                  echo "tools_required=false" >> "$GITHUB_OUTPUT"
+                  echo "Host Tools cache hit: HTTP 200"
+                  ;;
+                404)
+                  echo "tools_required=true" >> "$GITHUB_OUTPUT"
+                  echo "Host Tools cache miss: HTTP 404"
+                  ;;
+                401|403)
+                  echo "::error::GHCR authentication/permission failure: HTTP $HTTP_STATUS"
+                  exit 1
+                  ;;
+                429|5??)
+                  if [ "$attempt" -lt 5 ]; then
+                    echo "Transient GHCR response HTTP $HTTP_STATUS (attempt $attempt/5); retrying..." >&2
+                    sleep 3
+                    continue
+                  fi
+                  echo "::error::GHCR remained unavailable after retries: HTTP $HTTP_STATUS"
+                  exit 1
+                  ;;
+                *)
+                  echo "::error::Unexpected GHCR response: HTTP $HTTP_STATUS"
+                  exit 1
+                  ;;
+              esac
+              echo "tools_image=ghcr.io/$OWNER_LC/tools:$TAG" >> "$GITHUB_OUTPUT"
+              exit 0
+            else
+              CURL_STATUS=$?
+              if [ "$attempt" -lt 5 ]; then
+                echo "GHCR request failed (curl exit $CURL_STATUS, attempt $attempt/5); retrying..." >&2
+                sleep 3
+              else
+                echo "::error::GHCR request failed after retries (curl exit $CURL_STATUS)"
+                exit "$CURL_STATUS"
+              fi
+            fi
+          done
 
   build_tools_container:
     name: Build and Push tools container (only when missing)
@@ -178,6 +218,7 @@ jobs:
       - id: check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
           TARGET: ${{ needs.determine_targets.outputs.target }}
           SUBTARGET: ${{ needs.determine_targets.outputs.subtarget }}
@@ -189,7 +230,8 @@ jobs:
           set -euo pipefail
           OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
           TAG="$TARGET-$SUBTARGET-$AUTHOR"_"$REPO_BRANCH-${FINGERPRINT:0:32}"
-          GHCR_TOKEN="$(printf '%s' "$GITHUB_TOKEN" | base64 -w0)"
+          GHCR_TOKEN_RESPONSE="$(curl -fsS --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 --user "$GITHUB_ACTOR:$GITHUB_TOKEN" --get --data-urlencode "service=ghcr.io" --data-urlencode "scope=repository:$OWNER_LC/toolchain:pull" https://ghcr.io/token)"
+          GHCR_TOKEN="$(jq -er '.token // .access_token' <<< "$GHCR_TOKEN_RESPONSE")"
           GHCR_HEADER="Authorization: Bearer $GHCR_TOKEN"
           GHCR_MANIFEST_LINK="https://ghcr.io/v2/$OWNER_LC/toolchain/manifests/$TAG"
 
