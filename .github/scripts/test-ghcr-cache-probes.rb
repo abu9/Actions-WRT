@@ -120,7 +120,8 @@ publisher_build = publisher.fetch("jobs").fetch("build-target-toolchain").fetch(
 fail!("publisher does not export external Toolchain archive") unless
   publisher_build["build_external_toolchain"] == true &&
   publisher_build["upload_external_toolchain"] == true
+trigger_key = publisher.key?("on") ? "on" : true
 fail!("publisher output does not expose image reference") unless
-  publisher.fetch("on", {}).fetch("workflow_call", {}).fetch("outputs", {}).key?("toolchain_image")
+  publisher.fetch(trigger_key).fetch("workflow_call").fetch("outputs").key?("toolchain_image")
 
 puts "PASS static workflow hand-off and Toolchain archive contract"
