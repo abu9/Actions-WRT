@@ -105,6 +105,22 @@ cases = [
   end
 end
 
+host_probe = probe_script(build, "check_tools_container")
+target_probe = probe_script(build, "check_toolchain_container")
+[
+  [host_probe, 'scope=repository:$OWNER_LC/tools:pull'],
+  [target_probe, 'scope=repository:$OWNER_LC/toolchain:pull']
+].each do |script, scope|
+  fail!("probe is missing scoped GHCR pull token request: #{scope}") unless script.include?(scope)
+  fail!("probe is missing registry manifest Accept header") unless
+    script.include?('application/vnd.oci.image.index.v1+json')
+  fail!("probe is missing GITHUB_ACTOR/GITHUB_TOKEN basic auth") unless
+    script.include?('--user "$GITHUB_ACTOR:$GITHUB_TOKEN"')
+end
+fail!("legacy raw Base64 bearer token remains in cache workflows") if
+  build.fetch("jobs").values.any? { |job| job.dig("steps")&.any? { |step| step["run"]&.include?("base64 -w0") } } ||
+  publisher.fetch("jobs").values.any? { |job| job.dig("steps")&.any? { |step| step["run"]&.include?("base64 -w0") } }
+
 build_call = build.fetch("jobs").fetch("build_target_toolchain_container")
 build_inputs = build_call.fetch("with")
 fp_inputs = build.fetch("jobs").fetch("toolchain_fingerprint").fetch("with")
