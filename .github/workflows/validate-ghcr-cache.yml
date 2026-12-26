@@ -83,3 +83,31 @@ jobs:
           get_manifest "abu9/tools" "immortalwrt_openwrt-25.12-950d2e9959630672ccad921778d30565389a69daa79136ae076bf839dc1cbafb"
           get_manifest "abu9/toolchain" "mediatek-filogic-immortalwrt_openwrt-25.12-72460317b73dcfa292ed2cbcb89b90c8"
           echo "GHCR scoped pull-token validation passed; no image was pushed or built."
+
+  ghcr-push-scope-auth:
+    name: Verify GHCR pull/push token authorization (no push)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Request scoped publish tokens without writing to the registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for repository in abu9/tools abu9/toolchain; do
+            token_json="$(curl -fsS --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 \
+              --user "$GITHUB_ACTOR:$GITHUB_TOKEN" \
+              --get --data-urlencode "service=ghcr.io" \
+              --data-urlencode "scope=repository:$repository:pull,push" \
+              https://ghcr.io/token)"
+            token="$(jq -er '.token // .access_token' <<< "$token_json")"
+            test -n "$token"
+            echo "GHCR granted pull,push token scope for $repository."
+          done
+
+          echo "No manifest PUT, blob upload, docker push, or image build was performed."
