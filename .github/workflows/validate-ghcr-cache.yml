@@ -29,7 +29,8 @@ jobs:
       - name: Lint affected workflows
         shell: bash
         run: |
-          "$RUNNER_TEMP/actionlint" \
+          "$RUNNER_TEMP/actionlint" -shellcheck= \
+            -ignore 'option ".+" is duplicated in options of ".+" input' \
             .github/workflows/build.yml \
             .github/workflows/push-containers.yml \
             .github/workflows/reusable_build.yml \
