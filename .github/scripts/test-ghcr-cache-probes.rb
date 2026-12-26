@@ -42,7 +42,8 @@ def run_case(script, sequence:, network_fail: false)
         printf '%s' "${statuses[$i]}"
         printf '%s' "$((i + 1))" > "$MOCK_INDEX_FILE"
       }
-      export -f curl
+      sleep() { :; }
+      export -f curl sleep
     BASH
     env = {
       "MOCK_CURL" => mock,
