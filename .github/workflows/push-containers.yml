@@ -40,6 +40,10 @@ on:
         description: 'Also build and push a target-specific toolchain container'
         type: boolean
         default: false
+      use_ccache_cache:
+        description: 'Enable ccache in the target Toolchain configuration'
+        type: boolean
+        default: true
   workflow_call:
     outputs:
       tools_fingerprint:
@@ -48,6 +52,9 @@ on:
       toolchain_fingerprint:
         description: 'Resolved target Toolchain fingerprint'
         value: ${{ jobs.compute-toolchain-fingerprint.outputs.toolchain_fingerprint }}
+      toolchain_image:
+        description: 'Published target Toolchain image reference'
+        value: ${{ jobs.push-target-toolchain.outputs.toolchain_image }}
       source_commit:
         description: 'Exact upstream source commit used for this container build'
         value: ${{ jobs.compute-tools-fingerprint.outputs.source_commit || jobs.determine_container_info.outputs.source_commit || jobs.determine_targets.outputs.source_commit }}
@@ -64,6 +71,9 @@ on:
       build_toolchain:
         type: boolean
         default: false
+      use_ccache_cache:
+        type: boolean
+        default: true
       source_commit:
         type: string
         default: ''
@@ -303,7 +313,7 @@ jobs:
       subtarget: ${{ inputs.subtarget || needs.determine_targets.outputs.subtarget }}
       tools_fingerprint: ${{ inputs.tools_fingerprint || needs.compute-tools-fingerprint.outputs.tools_fingerprint }}
       tools_image: ${{ needs.tools-ready.outputs.tools_image }}
-      use_ccache_cache: true
+      use_ccache_cache: ${{ inputs.use_ccache_cache == true }}
 
   build-target-toolchain:
     name: Build target-specific toolchain
@@ -330,7 +340,7 @@ jobs:
       container_image: ${{ needs.tools-ready.outputs.tools_image }}
       build_toolchain: true
       check: false
-      use_ccache_cache: true
+      use_ccache_cache: ${{ inputs.use_ccache_cache == true }}
       ccache_type: toolchain
       build_external_toolchain: true
       upload_external_toolchain: true
@@ -346,6 +356,8 @@ jobs:
           needs.build-target-toolchain.result == 'success' &&
           needs.build-target-toolchain.outputs.push == 'true' }}
     needs: [determine_targets, determine_container_info, compute-tools-fingerprint, tools-ready, compute-toolchain-fingerprint, build-target-toolchain]
+    outputs:
+      toolchain_image: ${{ steps.image.outputs.toolchain_image }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -389,6 +401,13 @@ jobs:
             SOURCE_COMMIT=${{ inputs.source_commit || needs.compute-tools-fingerprint.outputs.source_commit }}
             TOOLCHAIN_NAME=${{ steps.get-toolchain-name.outputs.toolchain_name }}
             TOOLCHAIN_FINGERPRINT=${{ needs.compute-toolchain-fingerprint.outputs.toolchain_fingerprint }}
+
+      - name: Set published target Toolchain image output
+        id: image
+        env:
+          OWNER_LC: ${{ needs.determine_container_info.outputs.owner_lc }}
+          IMAGE_TAG: ${{ inputs.target || needs.determine_targets.outputs.target }}-${{ inputs.subtarget || needs.determine_targets.outputs.subtarget }}-${{ needs.determine_container_info.outputs.container_tag }}-${{ needs.compute-toolchain-fingerprint.outputs.toolchain_cache_key }}
+        run: echo "toolchain_image=ghcr.io/$OWNER_LC/toolchain:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Verify published target Toolchain image
         env:
