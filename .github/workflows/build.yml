@@ -284,6 +284,9 @@ jobs:
     name: Build and publish Target Toolchain image (only when missing)
     needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint, check_toolchain_container]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && inputs.build_toolchain == true && needs.check_toolchain_container.result == 'success' && needs.check_toolchain_container.outputs.use_toolchain != 'true' }}
+    concurrency:
+      group: target-toolchain-${{ needs.determine_targets.outputs.target }}-${{ needs.determine_targets.outputs.subtarget }}-${{ needs.toolchain_fingerprint.outputs.toolchain_fingerprint }}
+      cancel-in-progress: false
     permissions: {contents: read, packages: write, actions: write}
     uses: ./.github/workflows/push-containers.yml
     with:
@@ -299,6 +302,7 @@ jobs:
       build_tools: false
       build_toolchain: true
       use_ccache_cache: ${{ github.event_name == 'repository_dispatch' || inputs.use_ccache_cache == true }}
+
   build_firmware:
     name: Build firmware
     needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint, check_toolchain_container, build_target_toolchain_container]
