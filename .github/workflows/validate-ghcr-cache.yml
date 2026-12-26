@@ -29,8 +29,13 @@ jobs:
       - name: Lint affected workflows
         shell: bash
         run: |
-          "$RUNNER_TEMP/actionlint" -shellcheck= \
+          "$RUNNER_TEMP/actionlint" \
             -ignore 'option ".+" is duplicated in options of ".+" input' \
+            -ignore 'SC2140:' \
+            -ignore 'SC2129:' \
+            -ignore 'SC2046:' \
+            -ignore 'SC2086:' \
+            -ignore 'SC2016:' \
             .github/workflows/build.yml \
             .github/workflows/push-containers.yml \
             .github/workflows/reusable_build.yml \
