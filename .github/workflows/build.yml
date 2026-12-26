@@ -236,7 +236,7 @@ jobs:
           GHCR_MANIFEST_LINK="https://ghcr.io/v2/$OWNER_LC/toolchain/manifests/$TAG"
 
           for attempt in 1 2 3 4 5; do
-            if HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 -H "$GHCR_HEADER" -I "$GHCR_MANIFEST_LINK")"; then
+            if HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 -H "$GHCR_HEADER" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" -I "$GHCR_MANIFEST_LINK")"; then
               case "$HTTP_STATUS" in
                 200)
                   echo "use_toolchain=true" >> "$GITHUB_OUTPUT"
