@@ -1,0 +1,79 @@
+name: Validate GHCR cache workflow (no build)
+
+on:
+  push:
+    branches:
+      - test/ghcr-cache-validation-no-build-20261226
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-validation:
+    name: Lint and exercise cache probes without compiling
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout test branch
+        uses: actions/checkout@v7.0.1
+
+      - name: Install actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz |
+            tar -xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/actionlint" -version
+
+      - name: Lint affected workflows
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/actionlint" \
+            .github/workflows/build.yml \
+            .github/workflows/push-containers.yml \
+            .github/workflows/reusable_build.yml \
+            .github/workflows/fingerprint.yml \
+            .github/workflows/validate-ghcr-cache.yml
+
+      - name: Test real cache-probe scripts with mocked registry responses
+        shell: bash
+        run: ruby .github/scripts/test-ghcr-cache-probes.rb
+
+  ghcr-auth-read-only:
+    name: Verify GITHUB_TOKEN scoped GHCR pull access
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Authenticate and inspect existing images (read only)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          get_manifest() {
+            local repository="$1"
+            local tag="$2"
+            local token_json token status
+            token_json="$(curl -fsS --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 \
+              --user "$GITHUB_ACTOR:$GITHUB_TOKEN" \
+              --get --data-urlencode "service=ghcr.io" \
+              --data-urlencode "scope=repository:$repository:pull" \
+              https://ghcr.io/token)"
+            token="$(jq -er '.token // .access_token' <<< "$token_json")"
+            status="$(curl -sS -o /dev/null -w '%{http_code}' \
+              --connect-timeout 10 --max-time 30 \
+              -H "Authorization: Bearer $token" \
+              -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+              -I "https://ghcr.io/v2/$repository/manifests/$tag")"
+            echo "$repository:$tag -> HTTP $status"
+            test "$status" = "200"
+          }
+
+          get_manifest "abu9/tools" "immortalwrt_openwrt-25.12-950d2e9959630672ccad921778d30565389a69daa79136ae076bf839dc1cbafb"
+          get_manifest "abu9/toolchain" "mediatek-filogic-immortalwrt_openwrt-25.12-72460317b73dcfa292ed2cbcb89b90c8"
+          echo "GHCR scoped pull-token validation passed; no image was pushed or built."
