@@ -78,6 +78,14 @@ function git_clone() {
     git clone --depth 1 --filter=blob:none "$1"
 }
 
+# Apply the ZWRT mcfast NLS linker fix in the OpenWrt source tree.
+if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
+    PATCH_FILE="${GITHUB_WORKSPACE}/patchs/0002-fix-mcfast-nls-link-flags.patch"
+    git apply --check "$PATCH_FILE"
+    git apply "$PATCH_FILE"
+    echo "Applied mcfast NLS linker patch."
+fi
+
 # Define custom feed path
 custom_feed_path="$PWD/customfeed"
 
