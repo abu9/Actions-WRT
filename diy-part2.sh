@@ -38,8 +38,10 @@ if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
     PRISM_MENU="package/fxfall/luci-app-prism/root/usr/share/luci/menu.d/luci-app-prism.json"
     TAILSCALE_MENU="feeds/luci/applications/luci-app-tailscale-community/root/usr/share/luci/menu.d/luci-app-tailscale-community.json"
     TAILSCALE_MAKEFILE="feeds/luci/applications/luci-app-tailscale-community/Makefile"
+    CLOUDFLARED_MAKEFILE="feeds/luci/applications/luci-app-cloudflared/Makefile"
+    ZEROTIER_MAKEFILE="feeds/luci/applications/luci-app-zerotier/Makefile"
 
-    for file in "$PRISM_MENU" "$TAILSCALE_MENU" "$TAILSCALE_MAKEFILE"; do
+    for file in "$PRISM_MENU" "$TAILSCALE_MENU" "$TAILSCALE_MAKEFILE" "$CLOUDFLARED_MAKEFILE" "$ZEROTIER_MAKEFILE"; do
         if [ ! -f "$file" ]; then
             echo "Required ZWRT integration file missing: $file" >&2
             exit 1
@@ -57,7 +59,19 @@ if [[ "${REPO_URL:-}" == "fxfall/ZWRT" ]]; then
         exit 1
     fi
 
-    echo "ZWRT LuCI VPN menu and Tailscale dependency adjustments applied."
+    # Keep Cloudflared and ZeroTier LuCI frontends selectable without pulling in their daemons.
+    sed -i 's|LUCI_DEPENDS:=+cloudflared|LUCI_DEPENDS:=|' "$CLOUDFLARED_MAKEFILE"
+    sed -i 's|LUCI_DEPENDS:=+zerotier|LUCI_DEPENDS:=|' "$ZEROTIER_MAKEFILE"
+    if grep -q 'LUCI_DEPENDS:.*+cloudflared' "$CLOUDFLARED_MAKEFILE"; then
+        echo "Cloudflared daemon dependency was not removed from LuCI package." >&2
+        exit 1
+    fi
+    if grep -q 'LUCI_DEPENDS:.*+zerotier' "$ZEROTIER_MAKEFILE"; then
+        echo "ZeroTier daemon dependency was not removed from LuCI package." >&2
+        exit 1
+    fi
+
+    echo "ZWRT LuCI VPN menu and daemon dependency adjustments applied."
 fi
 
 # ZWRT's pinned packages feed already carries the TARGET_CC_NOCACHE fix.
