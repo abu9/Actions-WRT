@@ -41,6 +41,10 @@ on:
         description: 'Check for and reuse a fingerprint-matched target Toolchain image; build the target Toolchain from source if unavailable. When disabled, use the normal official-release or internal-toolchain path.'
         type: boolean
         default: false
+      build_sdk:
+        description: 'Build a standalone SDK using the internal target toolchain.'
+        type: boolean
+        default: false
       debug:
         type: boolean
       build_kernel:
@@ -188,7 +192,7 @@ jobs:
           echo "tools_image=$CHECKED_IMAGE" >> "$GITHUB_OUTPUT"
   toolchain_fingerprint:
     name: Calculate target Toolchain fingerprint
-    if: ${{ !cancelled() && needs.tools_ready.result == 'success' && inputs.build_toolchain == true }}
+    if: ${{ !cancelled() && needs.tools_ready.result == 'success' && inputs.build_toolchain == true && inputs.build_sdk != true }}
     needs: [determine_targets, tools_fingerprint, tools_ready]
     permissions:
       contents: read
@@ -208,7 +212,7 @@ jobs:
   check_toolchain_container:
     name: Check target Toolchain image
     needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint]
-    if: ${{ !cancelled() && needs.tools_ready.result == 'success' && needs.toolchain_fingerprint.result == 'success' && inputs.build_toolchain == true }}
+    if: ${{ !cancelled() && needs.tools_ready.result == 'success' && needs.toolchain_fingerprint.result == 'success' && inputs.build_toolchain == true && inputs.build_sdk != true }}
     runs-on: ubuntu-24.04
     permissions: {contents: read, packages: read}
     outputs:
@@ -281,7 +285,7 @@ jobs:
   build_target_toolchain_container:
     name: Build and publish Target Toolchain image (only when missing)
     needs: [determine_targets, tools_fingerprint, tools_ready, toolchain_fingerprint, check_toolchain_container]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && inputs.build_toolchain == true && needs.check_toolchain_container.result == 'success' && needs.check_toolchain_container.outputs.use_toolchain != 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && inputs.build_toolchain == true && inputs.build_sdk != true && needs.check_toolchain_container.result == 'success' && needs.check_toolchain_container.outputs.use_toolchain != 'true' }}
     concurrency:
       group: target-toolchain-${{ needs.determine_targets.outputs.target }}-${{ needs.determine_targets.outputs.subtarget }}-${{ needs.toolchain_fingerprint.outputs.toolchain_fingerprint }}
       cancel-in-progress: false
@@ -314,12 +318,13 @@ jobs:
       repo_branch: ${{ needs.determine_targets.outputs.repo_branch }}
       repo_commit: ${{ needs.tools_fingerprint.outputs.source_commit }}
       author: ${{ needs.determine_targets.outputs.author }}
-      container_image: ${{ needs.check_toolchain_container.outputs.use_toolchain == 'true' && needs.check_toolchain_container.outputs.image || needs.build_target_toolchain_container.outputs.toolchain_image || needs.tools_ready.outputs.tools_image }}
+      container_image: ${{ inputs.build_sdk == true && needs.tools_ready.outputs.tools_image || needs.check_toolchain_container.outputs.use_toolchain == 'true' && needs.check_toolchain_container.outputs.image || needs.build_target_toolchain_container.outputs.toolchain_image || needs.tools_ready.outputs.tools_image }}
       build_kernel: ${{ inputs.build_kernel == true }}
-      build_full: ${{ github.event_name == 'repository_dispatch' || inputs.build_full == true }}
-      build_toolchain: ${{ inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain != 'true' && needs.build_target_toolchain_container.result != 'success' }}
+      build_full: ${{ inputs.build_sdk != true && (github.event_name == 'repository_dispatch' || inputs.build_full == true) }}
+      build_toolchain: ${{ inputs.build_sdk != true && inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain != 'true' && needs.build_target_toolchain_container.result != 'success' }}
+      build_sdk: ${{ github.event.client_payload.build_sdk == true || inputs.build_sdk == true }}
       debug: ${{ inputs.debug == true }}
       config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
-      ccache_type: packages
-      use_ccache_cache: ${{ github.event_name == 'repository_dispatch' || inputs.use_ccache_cache == true }}
+      ccache_type: ${{ (github.event.client_payload.build_sdk == true || inputs.build_sdk == true) && 'toolchain' || 'packages' }}
+      use_ccache_cache: ${{ github.event_name == 'repository_dispatch' || github.event.client_payload.build_sdk == true || inputs.use_ccache_cache == true }}
       check: true

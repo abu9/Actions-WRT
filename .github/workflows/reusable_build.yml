@@ -22,6 +22,10 @@ on:
         type: string
       build_toolchain:
         type: boolean
+      build_sdk:
+        description: 'Build a standalone SDK using the internal target toolchain'
+        type: boolean
+        default: false
       build_full:
         type: boolean
       build_kernel:
@@ -125,7 +129,7 @@ jobs:
 
       - name: Get info
         id: get_info
-        if: inputs.build_full == true || inputs.build_kernel == true
+        if: inputs.build_full == true || inputs.build_kernel == true || inputs.build_sdk == true
         env:
           CONFIG_NAME: ${{ inputs.config_name }}
         shell: bash
@@ -294,7 +298,7 @@ jobs:
           path: openwrt
 
       - name: Parse toolchain file
-        if: inputs.build_toolchain == false
+        if: inputs.build_toolchain == false && inputs.build_sdk != true
         id: parse-toolchain
         working-directory: openwrt
         env:
@@ -521,13 +525,20 @@ jobs:
         run: chown -R buildbot:buildbot .
 
       - name: Prepare prebuilt tools
+        env:
+          INPUTS_BUILD_SDK: ${{ inputs.build_sdk }}
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
           mkdir -p staging_dir build_dir
           test -d /prebuilt_tools/staging_dir/host
           test -d /prebuilt_tools/build_dir/host
-          ln -s /prebuilt_tools/staging_dir/host staging_dir/host
+          if [ "$INPUTS_BUILD_SDK" = "true" ]; then
+            # The upstream SDK Makefile archives staging_dir/host; materialize the reused Host Tools tree for SDK builds.
+            cp -a /prebuilt_tools/staging_dir/host staging_dir/host
+          else
+            ln -s /prebuilt_tools/staging_dir/host staging_dir/host
+          fi
           ln -s /prebuilt_tools/build_dir/host build_dir/host
           test -d staging_dir/host
           test -d build_dir/host
@@ -547,7 +558,7 @@ jobs:
 
 
       - name: Load pre-custom script
-        if: inputs.build_full == true
+        if: inputs.build_full == true || inputs.build_sdk == true
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
         working-directory: openwrt
         env:
@@ -561,7 +572,7 @@ jobs:
 
 
       - name: Update & Install feeds
-        if: inputs.build_full == true
+        if: inputs.build_full == true || inputs.build_sdk == true
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
@@ -613,7 +624,7 @@ jobs:
           test -x staging_dir/host/bin/usign
 
       - name: Download external toolchain/sdk
-        if: inputs.build_toolchain == false && steps.parse-toolchain.outputs.toolchain-type != 'internal' && steps.parse-toolchain.outputs.toolchain-type != 'external_container'
+        if: inputs.build_sdk != true && inputs.build_toolchain == false && steps.parse-toolchain.outputs.toolchain-type != 'internal' && steps.parse-toolchain.outputs.toolchain-type != 'external_container'
         env:
           AUTHOR: ${{ inputs.author }}
           TARGET: ${{ inputs.target }}
@@ -698,7 +709,7 @@ jobs:
 
 
       - name: Load post-custom script
-        if: inputs.build_full == true
+        if: inputs.build_full == true || inputs.build_sdk == true
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
         working-directory: openwrt
         env:
@@ -712,7 +723,7 @@ jobs:
 
 
       - name: Setup configuration
-        if: inputs.build_full == true || inputs.build_kernel == true || inputs.build_toolchain == true
+        if: inputs.build_full == true || inputs.build_kernel == true || inputs.build_toolchain == true || inputs.build_sdk == true
         env:
           CONFIG_NAME: ${{ inputs.config_name }}
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
@@ -864,16 +875,42 @@ jobs:
 
 
       - name: Configure internal toolchain
-        if: inputs.build_toolchain == true || steps.parse-toolchain.outputs.toolchain-type == 'internal'
+        if: inputs.build_sdk == true || inputs.build_toolchain == true || steps.parse-toolchain.outputs.toolchain-type == 'internal'
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
           echo CONFIG_DEVEL=y >> .config
           echo CONFIG_AUTOREMOVE=y >> .config
+          if [ "${{ inputs.build_sdk }}" = "true" ]; then
+            echo CONFIG_SDK=y >> .config
+            if grep -qx 'CONFIG_PACKAGE_mcfast=y' .config; then
+              echo CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y >> .config
+              echo CONFIG_SDK_LLVM_BPF=y >> .config
+            fi
+          fi
 
           # The selected device config already defines TARGET and SUBTARGET.
           # Re-appending these symbols can trigger Kconfig choice-override warnings.
           make defconfig
+
+          if [ "${{ inputs.build_sdk }}" = "true" ]; then
+            grep -qx 'CONFIG_SDK=y' .config || {
+              echo "CONFIG_SDK=y was not retained by Kconfig." >&2
+              exit 1
+            }
+            if grep -qx 'CONFIG_PACKAGE_mcfast=y' .config; then
+              for symbol in CONFIG_BPF_TOOLCHAIN_BUILD_LLVM CONFIG_SDK_LLVM_BPF CONFIG_NEED_BPF_TOOLCHAIN CONFIG_USE_LLVM_BUILD; do
+                grep -qx "${symbol}=y" .config || {
+                  echo "mcfast SDK builds require ${symbol}=y." >&2
+                  exit 1
+                }
+              done
+            fi
+            if grep -qx 'CONFIG_EXTERNAL_TOOLCHAIN=y' .config; then
+              echo "SDK builds require the internal target toolchain." >&2
+              exit 1
+            fi
+          fi
 
 
       - name: Show configuration
@@ -884,6 +921,7 @@ jobs:
 
 
       - name: Build tools
+        if: inputs.build_sdk != true || inputs.build_full == true
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
@@ -891,13 +929,15 @@ jobs:
 
 
       - name: Build toolchain
+        if: inputs.build_sdk == true || inputs.build_full == true || inputs.build_toolchain == true || steps.parse-toolchain.outputs.toolchain-type == 'internal'
         env:
           INPUTS_BUILD_TOOLCHAIN: ${{ inputs.build_toolchain }}
+          INPUTS_BUILD_SDK: ${{ inputs.build_sdk }}
           TOOLCHAIN_TYPE: ${{ steps.parse-toolchain.outputs.toolchain-type }}
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
-          if [ "$INPUTS_BUILD_TOOLCHAIN" = "true" ] || [ "$TOOLCHAIN_TYPE" = "internal" ]; then
+          if [ "$INPUTS_BUILD_TOOLCHAIN" = "true" ] || [ "$INPUTS_BUILD_SDK" = "true" ] || [ "$TOOLCHAIN_TYPE" = "internal" ]; then
             make toolchain/install -j"$(nproc)" BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
           fi
 
@@ -909,7 +949,7 @@ jobs:
           limit-access-to-actor: true
 
       - name: Build Kernel
-        if: inputs.build_kernel == true
+        if: inputs.build_kernel == true && (inputs.build_sdk != true || inputs.build_full == true)
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
@@ -917,14 +957,14 @@ jobs:
 
 
       - name: Save ccache kernel cache
-        if: inputs.use_ccache_cache == true && inputs.build_kernel == true
+        if: inputs.use_ccache_cache == true && inputs.build_kernel == true && (inputs.build_sdk != true || inputs.build_full == true)
         uses: actions/cache/save@v6.1.0
         with:
           path: openwrt/.ccache
           key: ccache-kernel-${{ needs.setup_build.outputs.ccache_tag}}-${{ hashFiles('openwrt/include/kernel-**') }}
 
       - name: Build Kernel Kmods
-        if: inputs.build_kernel == true
+        if: inputs.build_kernel == true && (inputs.build_sdk != true || inputs.build_full == true)
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
@@ -970,6 +1010,90 @@ jobs:
         run: |
           make -j$(nproc) BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
 
+
+      - name: Build SDK-only target
+        if: inputs.build_sdk == true && inputs.build_full != true
+        shell: su buildbot -c "sh -e {0}"
+        working-directory: openwrt
+        run: |
+          # Build only the kernel/toolchain inputs and SDK archive. Do not run
+          # target/install: its linux/install dependency also assembles firmware
+          # images and expects the package rootfs to have been installed.
+          for target in target/compile target/sdk/compile; do
+            echo "::group::Build SDK target: $target"
+            make "$target" -j"$(nproc)" BUILD_LOG=1 || {
+              ret=$?
+              bash ../.github/scripts/show_build_failures.sh
+              exit "$ret"
+            }
+            echo "::endgroup::"
+          done
+
+
+      - name: Prepare SDK Builder artifact
+        if: inputs.build_sdk == true
+        shell: bash
+        working-directory: openwrt
+        env:
+          TARGET: ${{ inputs.target }}
+          SUBTARGET: ${{ inputs.subtarget }}
+          REPO_URL: ${{ inputs.repo_url }}
+          REPO_BRANCH: ${{ inputs.repo_branch }}
+          REPO_COMMIT: ${{ inputs.repo_commit }}
+          CONTAINER_IMAGE: ${{ needs.setup_build.outputs.container }}
+        run: |
+          set -euo pipefail
+
+          SDK_OUTPUT_DIR="bin/targets/$TARGET/$SUBTARGET"
+          ARTIFACT_DIR="sdk-artifact"
+          ZSTD="staging_dir/host/bin/zstd"
+
+          test -x "$ZSTD"
+          mapfile -t sdk_files < <(find "$SDK_OUTPUT_DIR" -maxdepth 1 -type f -name '*-sdk-*.tar.zst' -print | sort)
+          if [[ "${#sdk_files[@]}" -ne 1 ]]; then
+            echo "Expected exactly one SDK archive; found ${#sdk_files[@]}." >&2
+            printf '%s\n' "${sdk_files[@]}" >&2
+            exit 1
+          fi
+
+          rm -rf "$ARTIFACT_DIR"
+          mkdir -p "$ARTIFACT_DIR"
+          SDK_ARCHIVE="${sdk_files[0]}"
+          SDK_FILENAME="$(basename "$SDK_ARCHIVE")"
+          cp -- "$SDK_ARCHIVE" "$ARTIFACT_DIR/$SDK_FILENAME"
+          "$ZSTD" -t "$ARTIFACT_DIR/$SDK_FILENAME" >/dev/null
+
+          CONFIG_SHA256="$(sha256sum .config | awk '{print $1}')"
+          SDK_SHA256="$(sha256sum "$ARTIFACT_DIR/$SDK_FILENAME" | awk '{print $1}')"
+          PROFILE="$(sed -n 's/^CONFIG_TARGET_DEVICE_\(.*\)=y$/\1/p' .config | head -n1)"
+          [[ -n "$PROFILE" ]] || PROFILE=unknown
+
+          mapfile -t toolchain_dirs < <(find staging_dir -mindepth 1 -maxdepth 1 -type d -name 'toolchain-*' -print | sort)
+          if [[ "${#toolchain_dirs[@]}" -ne 1 ]]; then
+            echo "Expected exactly one installed target Toolchain; found ${#toolchain_dirs[@]}." >&2
+            exit 1
+          fi
+
+          {
+            printf 'schema=1\n'
+            printf 'source_repository=%s\n' "$REPO_URL"
+            printf 'source_branch=%s\n' "$REPO_BRANCH"
+            printf 'source_commit=%s\n' "$REPO_COMMIT"
+            printf 'host_tools_container=%s\n' "$CONTAINER_IMAGE"
+            printf 'target=%s\n' "$TARGET"
+            printf 'subtarget=%s\n' "$SUBTARGET"
+            printf 'profile=%s\n' "$PROFILE"
+            printf 'config_sha256=%s\n' "$CONFIG_SHA256"
+            printf 'toolchain_staging_dir=%s\n' "$(basename "${toolchain_dirs[0]}")"
+            printf 'build_timestamp=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            printf 'sdk_filename=%s\n' "$SDK_FILENAME"
+            printf 'sdk_sha256=%s\n' "$SDK_SHA256"
+          } > "$ARTIFACT_DIR/sdk-manifest.txt"
+
+          (
+            cd "$ARTIFACT_DIR"
+            sha256sum -- "$SDK_FILENAME" sdk-manifest.txt > SHA256SUMS
+          )
 
       - name: Build external toolchain
         if: inputs.build_external_toolchain == true
@@ -1048,12 +1172,21 @@ jobs:
           path: |
             openwrt/${{ steps.get-toolchain-file.outputs.toolchain-file }}
 
+      - name: Upload SDK Builder artifact
+        if: inputs.build_sdk == true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: SDK_builder_${{ inputs.target }}_${{ inputs.subtarget }}${{ needs.setup_build.outputs.file_date }}
+          path: openwrt/sdk-artifact
+
       - name: Upload Firmware
         if: inputs.build_full == true
         uses: actions/upload-artifact@v7.0.2
         with:
           name: OpenWrt_firmware_${{ needs.setup_build.outputs.device_name }}${{ needs.setup_build.outputs.file_date }}
-          path: openwrt/bin
+          path: |
+            openwrt/bin/**
+            !openwrt/bin/targets/${{ inputs.target }}/${{ inputs.subtarget }}/*-sdk-*.tar.zst
 
       - name: Set output
         id: setoutput
