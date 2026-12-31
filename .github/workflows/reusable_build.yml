@@ -933,10 +933,6 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           SUBTARGET: ${{ inputs.subtarget }}
-          REPO_URL: ${{ inputs.repo_url }}
-          REPO_BRANCH: ${{ inputs.repo_branch }}
-          REPO_COMMIT: ${{ inputs.repo_commit }}
-          CONTAINER_IMAGE: ${{ needs.setup_build.outputs.container }}
         run: |
           set -euo pipefail
 
@@ -959,37 +955,16 @@ jobs:
           cp -- "$SDK_ARCHIVE" "$ARTIFACT_DIR/$SDK_FILENAME"
           "$ZSTD" -t "$ARTIFACT_DIR/$SDK_FILENAME" >/dev/null
 
-          CONFIG_SHA256="$(sha256sum .config | awk '{print $1}')"
-          SDK_SHA256="$(sha256sum "$ARTIFACT_DIR/$SDK_FILENAME" | awk '{print $1}')"
-          PROFILE="$(sed -n 's/^CONFIG_TARGET_DEVICE_\(.*\)=y$/\1/p' .config | head -n1)"
-          [[ -n "$PROFILE" ]] || PROFILE=unknown
+          # Generate the same build metadata files used by the official OpenWrt Buildbot.
+          make -j1 buildinfo V=s
 
-          mapfile -t toolchain_dirs < <(find staging_dir -mindepth 1 -maxdepth 1 -type d -name 'toolchain-*' -print | sort)
-          if [[ "${#toolchain_dirs[@]}" -ne 1 ]]; then
-            echo "Expected exactly one installed target Toolchain; found ${#toolchain_dirs[@]}." >&2
-            exit 1
-          fi
-
-          {
-            printf 'schema=1\n'
-            printf 'source_repository=%s\n' "$REPO_URL"
-            printf 'source_branch=%s\n' "$REPO_BRANCH"
-            printf 'source_commit=%s\n' "$REPO_COMMIT"
-            printf 'host_tools_container=%s\n' "$CONTAINER_IMAGE"
-            printf 'target=%s\n' "$TARGET"
-            printf 'subtarget=%s\n' "$SUBTARGET"
-            printf 'profile=%s\n' "$PROFILE"
-            printf 'config_sha256=%s\n' "$CONFIG_SHA256"
-            printf 'toolchain_staging_dir=%s\n' "$(basename "${toolchain_dirs[0]}")"
-            printf 'build_timestamp=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            printf 'sdk_filename=%s\n' "$SDK_FILENAME"
-            printf 'sdk_sha256=%s\n' "$SDK_SHA256"
-          } > "$ARTIFACT_DIR/sdk-manifest.txt"
-
-          (
-            cd "$ARTIFACT_DIR"
-            sha256sum -- "$SDK_FILENAME" sdk-manifest.txt > SHA256SUMS
-          )
+          for buildinfo_file in config.buildinfo version.buildinfo feeds.buildinfo; do
+            if [[ ! -s "bin/$buildinfo_file" ]]; then
+              echo "Missing or empty official buildinfo file: bin/$buildinfo_file" >&2
+              exit 1
+            fi
+            cp -- "bin/$buildinfo_file" "$ARTIFACT_DIR/$buildinfo_file"
+          done
 
       - name: Build external toolchain
         if: inputs.build_external_toolchain == true
