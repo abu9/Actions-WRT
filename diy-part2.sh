@@ -1,23 +1,19 @@
-#!/bin/bash
-#
-# Copyright (c) 2019-2020 P3TERX <https://p3terx.com>
-#
-# This is free software, licensed under the MIT License.
-# See /LICENSE for more information.
-#
-# https://github.com/P3TERX/Actions-OpenWrt
-# File name: diy-part2.sh
-# Description: OpenWrt DIY script part 2 (After Update feeds)
-#
+#!/usr/bin/env bash
+set -euo pipefail
 
+: "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
+: "${CONFIG_PATH:?CONFIG_PATH is required}"
 
-# ./scripts/feeds update
-# ./scripts/feeds uninstall luci-app-fileassistant zerotier cloudflared golang
-# ./scripts/feeds install -p immortal_pkg -f golang zerotier cloudflared luci-app-filebrowser
-# ./scripts/feeds install -p jell -f luci-app-fileassistant luci-app-adguardhome luci-app-log
+case "$CONFIG_PATH" in
+    devices/360t7/*) DEVICE_DIR="devices/360t7" ;;
+    devices/nokia-xg-040g-md/*) DEVICE_DIR="devices/nokia-xg-040g-md" ;;
+    devices/sk-d840n/*) DEVICE_DIR="devices/sk-d840n" ;;
+    *)
+        echo "No DIY script set is registered for config path: $CONFIG_PATH" >&2
+        exit 1
+        ;;
+esac
 
-# Modify default IP
-sed -i 's/192.168.1.1/192.168.2.254/g' package/base-files/files/bin/config_generate
-
-#fix vlmcsd compile issue with ccache and external-toolchain
-patch -p1 -d feeds/packages <../patchs/vlmcsd.patch
+DEVICE_SCRIPT="$GITHUB_WORKSPACE/$DEVICE_DIR/diy-part2.sh"
+test -f "$DEVICE_SCRIPT"
+bash "$DEVICE_SCRIPT"

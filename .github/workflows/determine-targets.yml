@@ -26,6 +26,8 @@ on:
         value: ${{ jobs.determine_targets.outputs.author }}
       source_commit:
         value: ${{ jobs.determine_targets.outputs.source_commit }}
+      config_path:
+        value: ${{ jobs.determine_targets.outputs.config_path }}
 jobs:
   determine_targets:
     name: Get target info
@@ -37,6 +39,7 @@ jobs:
       repo_branch: ${{ steps.get_repo_info.outputs.repo_branch }}
       author: ${{ steps.get_repo_info.outputs.author }}
       source_commit: ${{ steps.get_info.outputs.source_commit }}
+      config_path: ${{ steps.get_repo_info.outputs.config_path }}
 
     steps:
       - name: Checkout
@@ -56,7 +59,7 @@ jobs:
             :
           else
             case "$SOURCE_BRANCH" in
-              openwrt/openwrt@main|coolsnowwolf/lede@master|immortalwrt/immortalwrt@openwrt-23.05|immortalwrt/immortalwrt@openwrt-24.10|immortalwrt/immortalwrt@openwrt-25.12) ;;
+              openwrt/openwrt@main|coolsnowwolf/lede@master|immortalwrt/immortalwrt@openwrt-23.05|immortalwrt/immortalwrt@openwrt-24.10|immortalwrt/immortalwrt@openwrt-25.12|pbs05/ponwrt@master|fxfall/ZWRT@master) ;;
               *)
                 echo "Unsupported source_branch: $SOURCE_BRANCH" >&2
                 exit 1
@@ -69,16 +72,6 @@ jobs:
             exit 1
           fi
 
-          if [[ -n "$CONFIG_NAME" ]]; then
-            case "$CONFIG_NAME" in
-              .config7981|.config7981.mtwifi-cfg|360t7-immortalwrt.conf|360t7-immortalwrt-uhttpd.conf|360t7-immortalwrt-24.10.conf|360t7-immortalwrt-25.12-ubi.conf) ;;
-              *)
-                echo "Unsupported config_name: $CONFIG_NAME" >&2
-                exit 1
-                ;;
-            esac
-          fi
-
           REPO_URL="${SOURCE_BRANCH%@*}"
           REPO_BRANCH="${SOURCE_BRANCH#*@}"
           AUTHOR="${REPO_URL%%/*}"
@@ -87,11 +80,39 @@ jobs:
             SOURCE_REF="$SOURCE_COMMIT"
           fi
 
+          CONFIG_PATH=""
+          if [[ -n "$CONFIG_NAME" ]]; then
+            case "$CONFIG_NAME" in
+              .config7981|.config7981.mtwifi-cfg|360t7-immortalwrt.conf|360t7-immortalwrt-uhttpd.conf|360t7-immortalwrt-24.10.conf|360t7-immortalwrt-25.12-ubi.conf)
+                CONFIG_PATH="devices/360t7/$CONFIG_NAME"
+                ;;
+              nokia-xg-040g-md-ponwrt.conf)
+                if [[ "$REPO_URL" != "pbs05/ponwrt" ]]; then
+                  echo "Config $CONFIG_NAME requires source repository pbs05/ponwrt." >&2
+                  exit 1
+                fi
+                CONFIG_PATH="devices/nokia-xg-040g-md/$CONFIG_NAME"
+                ;;
+              sk-d840n-zwrt.conf)
+                if [[ "$REPO_URL" != "fxfall/ZWRT" ]]; then
+                  echo "Config $CONFIG_NAME requires source repository fxfall/ZWRT." >&2
+                  exit 1
+                fi
+                CONFIG_PATH="devices/sk-d840n/$CONFIG_NAME"
+                ;;
+              *)
+                echo "Unsupported config_name: $CONFIG_NAME" >&2
+                exit 1
+                ;;
+            esac
+          fi
+
           {
             echo "repo_url=$REPO_URL"
             echo "repo_branch=$REPO_BRANCH"
             echo "author=$AUTHOR"
             echo "source_ref=$SOURCE_REF"
+            echo "config_path=$CONFIG_PATH"
           } >> "$GITHUB_OUTPUT"
 
       - name: Checkout openwrt source code
@@ -107,14 +128,15 @@ jobs:
         if: inputs.config_name != ''
         env:
           CONFIG_NAME: ${{ inputs.config_name }}
+          CONFIG_PATH: ${{ steps.get_repo_info.outputs.config_path }}
         shell: bash
         run: |
           set -eo pipefail
           if [[ -d files ]]; then
             mv -f -- files openwrt/files
           fi
-          test -f "$CONFIG_NAME"
-          cp -f -- "$CONFIG_NAME" openwrt/.config
+          test -f "$CONFIG_PATH"
+          cp -f -- "$CONFIG_PATH" openwrt/.config
           cd openwrt
           make defconfig
           CONFIG_TARGET_BOARD="$(sed -n 's/^CONFIG_TARGET_BOARD="\([^"]*\)"$/\1/p' .config)"

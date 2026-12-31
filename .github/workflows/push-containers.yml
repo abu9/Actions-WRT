@@ -16,6 +16,8 @@ on:
           - immortalwrt/immortalwrt@openwrt-24.10
           - immortalwrt/immortalwrt@openwrt-25.12
           - immortalwrt/immortalwrt@v25.12.2
+          - pbs05/ponwrt@master
+          - fxfall/ZWRT@master
       source_commit:
         description: 'Optional exact upstream source commit; empty resolves the selected branch once'
         required: false
@@ -31,6 +33,8 @@ on:
           - '360t7-immortalwrt-uhttpd.conf'
           - '360t7-immortalwrt-24.10.conf'
           - '360t7-immortalwrt-25.12-ubi.conf'
+          - 'nokia-xg-040g-md-ponwrt.conf'
+          - 'sk-d840n-zwrt.conf'
         default: '360t7-immortalwrt-25.12-ubi.conf'
       build_tools:
         description: 'Build and push the generic host-tools container'

@@ -65,6 +65,9 @@ on:
       config_name:
         description: 'Config file name'
         type: string
+      config_path:
+        description: 'Resolved path to the selected device configuration'
+        type: string
       debug:
         type: boolean
 
@@ -464,7 +467,8 @@ jobs:
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
         working-directory: openwrt
         env:
-          REPO_URL: ${{ inputs.repo_url }}        
+          REPO_URL: ${{ inputs.repo_url }}
+          CONFIG_PATH: ${{ inputs.config_path }}        
         run: |
           # `su buildbot -c` does not inherit runner-only environment variables.
           # Resolve the workspace from the configured openwrt working directory.
@@ -617,6 +621,7 @@ jobs:
         working-directory: openwrt
         env:
           REPO_URL: ${{ inputs.repo_url }}
+          CONFIG_PATH: ${{ inputs.config_path }}
         run: |
           # Resolve the workspace inside this shell rather than relying on inherited
           # runner-only environment variables such as GITHUB_WORKSPACE.
@@ -628,12 +633,12 @@ jobs:
       - name: Setup configuration
         if: inputs.build_full == true || inputs.build_kernel == true || inputs.build_toolchain == true || inputs.build_sdk == true
         env:
-          CONFIG_NAME: ${{ inputs.config_name }}
+          CONFIG_PATH: ${{ inputs.config_path }}
         shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
         run: |
           set -eo pipefail
-          test -f "$CONFIG_NAME"
-          cp -f -- "$CONFIG_NAME" openwrt/.config
+          test -f "$CONFIG_PATH"
+          cp -f -- "$CONFIG_PATH" openwrt/.config
 
 
       - name: Configure all kernel modules
