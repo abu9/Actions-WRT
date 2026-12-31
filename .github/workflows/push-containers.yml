@@ -396,7 +396,6 @@ jobs:
       repo_branch: ${{ inputs.repo_branch || needs.determine_targets.outputs.repo_branch }}
       repo_commit: ${{ inputs.source_commit || needs.compute-tools-fingerprint.outputs.source_commit }}
       author: ${{ inputs.author || needs.determine_targets.outputs.author }}
-      config_name: ${{ inputs.config_name }}
       container_image: ${{ needs.tools-ready.outputs.tools_image }}
       build_toolchain: true
       use_ccache_cache: ${{ inputs.use_ccache_cache == true }}
