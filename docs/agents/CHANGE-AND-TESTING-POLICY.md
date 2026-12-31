@@ -1,0 +1,169 @@
+# Change and Testing Policy
+
+Use this policy for Actions-WRT changes. Prove the required behavior with the lowest useful cost and report results accurately.
+
+## 1. Principles
+
+- Inspect the repository state and complete affected execution path before editing.
+- Prefer official documentation and source for the exact upstream revision.
+- Make the smallest change that fixes a demonstrated problem.
+- Preserve existing architecture and user-selected behavior.
+- Keep production changes, test-only assets, and agent documentation separate.
+- Never describe an unrun check as PASS or a mock as a real build.
+
+## 2. Before editing
+
+1. Read the applicable documents on the `agents` branch.
+2. Record base branch/HEAD and working branch/HEAD.
+3. Inspect callers, reusable workflows, job dependencies, conditions, inputs/outputs, containers, and artifact paths.
+4. Inspect the selected device config and its scripts/patches when relevant.
+5. For failures, find the first substantive failing step and inspect its logs.
+6. Classify the change and choose the minimum validation level below.
+
+Do not assume the previous source branch, commit, cache state, or runner behavior is still current.
+
+## 3. Branch and promotion rules
+
+- Start from current `main` unless the user specifies another base. Use a focused working branch.
+- Batch all changes by logical task, not only documentation. Prepare the complete contents of every affected workflow, code, script, configuration, test, and documentation file before committing. Record one logical task in one commit; never create one commit per file, tool call, or edit. Split only genuinely independent tasks or at the user's explicit request.
+- Keep the `agents` branch at exactly one commit. It is a documentation snapshot branch: after each update, publish the complete current tree as a replacement root commit with no parent, rather than appending to its history. Verify the total commit count is one after every update.
+- Do not create, open, or use pull requests unless the user explicitly requests a PR. A PR is not a default review, approval, or promotion gate for this repository.
+- When the user authorizes a direct update, commit the approved changes to the requested target branch without creating a PR. Direct updates to `main` still require explicit authorization; a no-PR instruction alone does not authorize an otherwise unapproved production change.
+- Use `test/<purpose>-YYYYMMDD` for mocks, fixtures, temporary validation, and test-only workflows.
+- Do not merge a test branch wholesale. Inspect its complete diff and promote only explicitly approved production changes.
+- Keep agent documentation on `agents`; do not copy it into production automatically.
+- Do not force-update or rewrite history without explicit authorization for that operation. Use an expected-SHA/lease check when moving a ref.
+
+## 4. Change classes and minimum checks
+
+| Change | Minimum useful validation |
+|---|---|
+| Documentation | Review factual claims, links, paths, commands, and privacy |
+| Workflow structure/conditions | actionlint; inspect all callers and conditions |
+| Embedded shell | actionlint with ShellCheck integration; focused mock where practical |
+| Standalone shell | ShellCheck on changed scripts; targeted input tests |
+| Config/source routing | Valid, invalid, and mismatched input tests |
+| Artifact handling | Execute the production logic with fake tools; test success and failure cases |
+| Build orchestration/cache | Static checks, route tests, cache/fingerprint review, then narrow integration if needed |
+| Package/device behavior | Package/config checks and a target-specific integration build when necessary |
+| Signing/release | Positive and negative verification of signatures, checksums, permissions, and outputs |
+
+If a required check cannot run, report BLOCKED or NOT RUN with the reason.
+
+## 5. Real-build authorization gate
+
+A real compilation or build-workflow dispatch is not the default validation step. Use static checks, mocks, and routing tests first.
+
+- Run a real build only when the user explicitly requests it or explicitly authorizes the proposed operation. Do not treat general approval of code changes or mock tests as build authorization.
+- Authorization is limited to the stated source/ref, configuration, target, build mode, and workflow event. It does not authorize a broader mode, another target, or a duplicate run.
+- Before dispatch, state the actual job path and compile targets, the relevant Host Tools/Target Toolchain cache implications, possible cache-miss builds, and why lower-cost checks are insufficient. Verify these against the live workflow; do not assume cache hits.
+- Choose the narrowest build that proves the requirement. SDK-only authorization does not authorize full firmware, and a single-target authorization does not authorize additional targets.
+- Do not use an old successful run to validate a newer commit. Retry only after identifying and correcting the failure cause; avoid duplicate runs for unchanged inputs.
+
+## 6. Validation ladder
+
+Run the cheapest useful check first. Escalate only when it cannot prove the required behavior.
+
+### Level 0 — Diff and execution path
+
+Review the complete diff and changed files. Check paths, shell, permissions, working directory, inputs/outputs, positive and negative conditions, and all callers/consumers.
+
+For reusable workflows, treat `workflow_call.inputs` and `workflow_call.outputs` as interfaces:
+
+- Enumerate every direct caller and trace each required value from its source through every intermediate `with:` to the final consumer. Check input types, defaults, requiredness, and output mappings.
+- Evaluate each call path against its actual `needs` and `if:` conditions. A skipped resolver job provides no resolved values through its outputs; callers that pre-resolve data must forward it explicitly. Cover both resolver-run and resolver-skipped paths.
+- For cache-gated orchestration, inspect cache-hit and cache-miss paths separately. A cache hit can bypass the build path and mask missing inputs in the build-on-miss path. Validate mandatory values at the reusable-workflow boundary instead of relying only on a later shell failure.
+
+Incident example (2026-12-31): the Target Toolchain cache-hit path skipped container construction, so a missing `config_path` pass-through remained hidden. On a cache miss, the container workflow called `reusable_build.yml` after its own `determine_targets` job had been skipped because the caller had already supplied the target; the omitted intermediate input therefore reached the final configuration step as an empty value and failed at `test -f "$CONFIG_PATH"`. The regression followed removal of the old forwarding argument in [commit b7b4cc8](https://github.com/abu9/Actions-WRT/commit/b7b4cc8da78927499cd75b77243c99ad902c1afd); it was exposed by [run 53027125648](https://github.com/abu9/Actions-WRT/actions/runs/53027125648). The corrective change is recorded in [commit e003b32](https://github.com/abu9/Actions-WRT/commit/e003b32284ae05bb54cf92c23ad0409f31dcd640). Use this as a regression pattern: verify both resolver-skipped forwarding and cache-miss execution, not only the normal cache-hit path.
+
+### Level 1 — Static checks
+
+For workflow files, run actionlint. The repository has used this container invocation with ShellCheck integration:
+
+```bash
+docker run --rm \
+  -v "$GITHUB_WORKSPACE:/repo" \
+  -w /repo \
+  rhysd/actionlint:latest \
+  -color -shellcheck shellcheck
+```
+
+This checks workflow syntax and embedded shell snippets. Run ShellCheck separately for standalone scripts; actionlint does not automatically lint every repository shell file. The `latest` image is not version-pinned.
+
+### Level 2 — Focused mocks
+
+When practical, test the actual production function or extracted workflow script.
+
+- Put strict command stubs earlier in `PATH`; unexpected commands/arguments must fail.
+- Use isolated temporary directories and clean them up.
+- Assert exact files, content, paths, exit codes, and important invocations.
+- Include a success case and a meaningful failure case.
+- Make extraction fail if the production step is removed or materially changed.
+- Keep mock workflows path-filtered to their test-only branch and relevant files.
+
+A mock proves only the behavior it exercises. It does not prove upstream builds, real archive contents, container availability, or GitHub artifact upload.
+
+### Level 3 — Routing and orchestration
+
+For changes to build modes or job conditions:
+
+- Check real `if:` expressions, dependencies, inputs/outputs, and container selection.
+- Test the intended path and a nearby control path.
+- Verify expensive jobs are skipped when required.
+- Label source-text assertions as routing-contract checks, not as execution by the GitHub Actions expression engine.
+- Avoid placing literal Actions expressions in a `run:` block where GitHub may interpolate them before the shell executes.
+
+### Level 4 — Narrow integration
+
+Use only when lower levels cannot establish correctness and the real-build authorization gate is satisfied. Choose the smallest target/build mode, inspect cache hit/miss, enumerate jobs and compile targets before dispatch, and record the actual upstream source SHA. A retry of an old run tests its old commit.
+
+### Level 5 — Full firmware/release
+
+Use only when explicitly requested or when the authorized deliverable requires full image/release-path acceptance. Verify the correct device/profile, images, manifests, checksums/signatures, and uploaded artifacts. SDK or Toolchain success is not firmware success.
+
+## 7. Resource controls
+
+Before any build:
+
+1. Check whether mocks or static checks can prove the change.
+2. Inspect Host Tools and Target Toolchain cache checks.
+3. Determine whether a cache miss triggers a separate container build.
+4. Account for internal Toolchain compilation even when a separate Target Toolchain container is skipped.
+5. Avoid duplicate builds for the same source, config, target, and mode.
+6. Do not use a full build as a generic smoke test.
+7. Build a second target only when shared code makes it meaningful.
+8. Do not compile a real SDK just to test artifact-copy logic.
+
+SDK-only is not zero-compilation: internal Toolchain and SDK targets still compile. The Host Tools image is required and a cache miss may build it. Recheck the live workflow and the SDK-only reference before dispatch.
+
+## 8. Workflow events
+
+Do not assume a push or merge triggers a workflow. Read the live `on:` configuration and job conditions. Check event-specific input overrides; an automated dispatch event may force a different build mode from a manual dispatch.
+
+## 9. Reporting and evidence
+
+Use these labels:
+
+- **PASS:** the named check ran on the stated commit and succeeded.
+- **FAIL:** the check ran and failed; preserve the first substantive error.
+- **BLOCKED:** an explicit permission, service, or input issue prevented the check.
+- **NOT RUN:** it was not attempted.
+
+For each material check, record branch/commit, upstream SHA if applicable, inputs/config/target, run link/ID when relevant, result, what it proves, and what remains unverified. Do not report a mock/static PASS as build success or infer upload success from a local copy step.
+
+## 10. Promotion and destructive operations
+
+Before a direct update, verify required checks, inspect the final diff, confirm only approved files are included, and recheck the target branch HEAD. Obtain explicit user authorization. Do not introduce a PR as an intermediate step unless the user explicitly asks for one.
+
+Before deleting branches, runs, caches, artifacts, or releases, list the exact targets and preview the operation. Do not rely on partial pagination. Do not clean up or rewrite history merely because it appears obsolete.
+
+## 11. Privacy and document hygiene
+
+- Do not commit credentials, tokens, private keys, personal data, private IPs/hostnames, home-directory paths, or raw environment dumps.
+- Keep only the minimum public technical identifiers needed for reproducibility.
+- Redact secrets and unrelated user/system details from logs, screenshots, issue reports, and documentation.
+- Do not include personal context from conversations unless it is essential to the project and explicitly approved.
+
+## 12. Maintenance
+
+When workflow or upstream behavior changes, update the relevant document on `agents` with the source reference and reason. Remove obsolete facts rather than accumulating stale instructions.
