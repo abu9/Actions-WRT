@@ -931,7 +931,7 @@ jobs:
 
       - name: Prepare SDK Builder artifact
         if: inputs.build_sdk == true
-        shell: bash
+        shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
         working-directory: openwrt
         env:
           TARGET: ${{ inputs.target }}
@@ -939,7 +939,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          SDK_OUTPUT_DIR="bin/targets/$TARGET/$SUBTARGET"
+          SDK_OUTPUT_DIR="$(make --no-print-directory -s val.BIN_DIR)"
           ARTIFACT_DIR="sdk-artifact"
           ZSTD="staging_dir/host/bin/zstd"
 
@@ -958,15 +958,16 @@ jobs:
           cp -- "$SDK_ARCHIVE" "$ARTIFACT_DIR/$SDK_FILENAME"
           "$ZSTD" -t "$ARTIFACT_DIR/$SDK_FILENAME" >/dev/null
 
-          # Generate the same build metadata files used by the official OpenWrt Buildbot.
+          # OpenWrt writes buildinfo files to BIN_DIR, the same target output directory
+          # that contains the SDK archive (bin/targets/<target>/<subtarget>).
           make -j1 buildinfo V=s
 
           for buildinfo_file in config.buildinfo version.buildinfo feeds.buildinfo; do
-            if [[ ! -s "bin/$buildinfo_file" ]]; then
-              echo "Missing or empty official buildinfo file: bin/$buildinfo_file" >&2
+            if [[ ! -s "$SDK_OUTPUT_DIR/$buildinfo_file" ]]; then
+              echo "Missing or empty official buildinfo file: $SDK_OUTPUT_DIR/$buildinfo_file" >&2
               exit 1
             fi
-            cp -- "bin/$buildinfo_file" "$ARTIFACT_DIR/$buildinfo_file"
+            cp -- "$SDK_OUTPUT_DIR/$buildinfo_file" "$ARTIFACT_DIR/$buildinfo_file"
           done
 
       - name: Build external toolchain
