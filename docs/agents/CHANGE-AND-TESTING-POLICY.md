@@ -22,6 +22,16 @@ Use this policy for Actions-WRT changes. Prove the required behavior with the lo
 
 Do not assume the previous source branch, commit, cache state, or runner behavior is still current.
 
+### Agent-documentation change gate
+
+This gate is mandatory before changing any file on the `agents` branch.
+
+1. Read all four current agent documents at the live `agents` HEAD. Identify which document owns the rule; do not add architecture guidance to the testing policy or vice versa.
+2. Review the proposed change against the complete current guidance. Check for existing coverage, contradictions, duplication, unnecessary scope, privacy issues, and whether each requirement is specific and enforceable.
+3. Prefer correcting or clarifying an existing rule over appending another rule. Keep the change to the minimum necessary files and wording. Do not add task notes, speculative guidance, or historical details unless they are needed as a reusable reference.
+4. If the proposal conflicts with existing guidance, duplicates it without adding value, or cannot be made sufficiently precise and concise, stop and resolve the proposal with the user before editing.
+5. After editing, review the complete diff and re-read all four documents for consistency, cross-references, and accidental duplication. Report the exact files and checks. Documentation edits are not committed or published until the separate commit authorization requirement in Section 3 is satisfied.
+
 ## 3. Branch and promotion rules
 
 - Start from current `main` unless the user specifies another base. Use a focused working branch.
@@ -30,7 +40,8 @@ Do not assume the previous source branch, commit, cache state, or runner behavio
 - If a branch's commit count grows unusually quickly (for example, dozens of commits in a short period), pause further writes and inspect the graph, messages, changed-file overlap, and write mechanism. Identify accidental per-file/per-operation commits versus genuinely separate work. Fix the process first; consolidate only fragmented commits that belong to the same coherent change set, and retain meaningful independent commits.
 - For a multi-file change intended as one commit, avoid sequential GitHub Contents API writes because each file operation creates its own commit. Prepare the blobs and publish one tree/commit, then move the branch ref once with an expected-SHA check.
 - Do not create, open, or use pull requests unless the user explicitly requests a PR. A PR is not a default review, approval, or promotion gate for this repository.
-- When the user authorizes a direct update, commit the approved changes to the requested target branch without creating a PR. Direct updates to `main` still require explicit authorization; a no-PR instruction alone does not authorize an otherwise unapproved production change.
+- Authorization to implement, edit, or validate a change is not authorization to commit or publish it. Before creating a commit or moving a remote branch, present the target branch and current HEAD, the complete final diff and file scope, validation results (including checks not run), and the proposed commit message. Proceed only after the user explicitly confirms the commit and target-branch update. The confirmation applies only to that reviewed diff and target; obtain confirmation again if either changes.
+- After that confirmation, commit the approved changes directly to the confirmed target branch without creating a PR. A no-PR instruction alone does not authorize committing or updating a remote branch.
 - Use `test/<purpose>-YYYYMMDD` for mocks, fixtures, temporary validation, and test-only workflows.
 - Do not merge a test branch wholesale. Inspect its complete diff and promote only explicitly approved production changes.
 - Keep agent documentation on `agents`; do not copy it into production automatically.
