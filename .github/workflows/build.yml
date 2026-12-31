@@ -328,7 +328,6 @@ jobs:
       build_toolchain: ${{ inputs.build_sdk != true && inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain != 'true' && needs.build_target_toolchain_container.result != 'success' }}
       build_sdk: ${{ github.event.client_payload.build_sdk == true || inputs.build_sdk == true }}
       debug: ${{ inputs.debug == true }}
-      config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
       config_path: ${{ needs.determine_targets.outputs.config_path }}
       ccache_type: packages
       use_ccache_cache: ${{ github.event_name == 'repository_dispatch' || inputs.use_ccache_cache == true }}

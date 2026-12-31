@@ -1,57 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "${REPO_URL:-}" != "fxfall/ZWRT" ]]; then
-    echo "SK-D840N configuration requires fxfall/ZWRT." >&2
-    exit 1
-fi
-
+# Apply SK-D840N-specific package, LuCI menu, and dependency adjustments.
 source "${GITHUB_WORKSPACE:?}/scripts/diy-common.sh"
+
+# Set the default LAN address used by the SK-D840N configuration.
 diy_set_default_ip
 
-for package_name in luci-app-adguardhome iptv luci-app-iptv; do
-    ./scripts/feeds uninstall "$package_name" || {
-        echo "Failed to uninstall existing feed package: $package_name" >&2
-        exit 1
-    }
-done
-./scripts/feeds install -p custom -f luci-app-adguardhome iptv luci-app-iptv || {
-    echo "Failed to install selected ZWRT customfeed packages." >&2
-    exit 1
-}
+# Replace the upstream feed selections with the versions cloned into customfeed.
+./scripts/feeds uninstall luci-app-adguardhome iptv luci-app-iptv
+./scripts/feeds install -p custom -f luci-app-adguardhome iptv luci-app-iptv
 
+# Move the Prism application menu entry from Services to VPN.
 PRISM_MENU="package/fxfall/luci-app-prism/root/usr/share/luci/menu.d/luci-app-prism.json"
+diy_luci_app_menu_path_replacement "$PRISM_MENU" "admin/services/prism" "admin/vpn/prism"
+
+# Move the Tailscale application menu entry from Services to VPN.
 TAILSCALE_MENU="feeds/luci/applications/luci-app-tailscale-community/root/usr/share/luci/menu.d/luci-app-tailscale-community.json"
+diy_luci_app_menu_path_replacement "$TAILSCALE_MENU" "admin/services/tailscale" "admin/vpn/tailscale"
+
+# Keep the LuCI front ends installable without pulling in the corresponding daemons.
 TAILSCALE_MAKEFILE="feeds/luci/applications/luci-app-tailscale-community/Makefile"
+diy_luci_remove_dependency "$TAILSCALE_MAKEFILE" tailscale
+
 CLOUDFLARED_MAKEFILE="feeds/luci/applications/luci-app-cloudflared/Makefile"
+diy_luci_remove_dependency "$CLOUDFLARED_MAKEFILE" cloudflared
+
 ZEROTIER_MAKEFILE="feeds/luci/applications/luci-app-zerotier/Makefile"
-
-for file in "$PRISM_MENU" "$TAILSCALE_MENU" "$TAILSCALE_MAKEFILE" "$CLOUDFLARED_MAKEFILE" "$ZEROTIER_MAKEFILE"; do
-    if [[ ! -f "$file" ]]; then
-        echo "Required ZWRT integration file missing: $file" >&2
-        exit 1
-    fi
-done
-
-sed -i 's|admin/services/prism|admin/vpn/prism|g' "$PRISM_MENU"
-sed -i 's|admin/services/tailscale|admin/vpn/tailscale|g' "$TAILSCALE_MENU"
-
-sed -i 's|LUCI_DEPENDS:=+tailscale +ip +luci-base|LUCI_DEPENDS:=+ip +luci-base|' "$TAILSCALE_MAKEFILE"
-if grep -q 'LUCI_DEPENDS:.*+tailscale' "$TAILSCALE_MAKEFILE"; then
-    echo "Tailscale daemon dependency was not removed from LuCI package." >&2
-    exit 1
-fi
-
-sed -i 's|LUCI_DEPENDS:=+cloudflared|LUCI_DEPENDS:=|' "$CLOUDFLARED_MAKEFILE"
-sed -i 's|LUCI_DEPENDS:=+zerotier|LUCI_DEPENDS:=|' "$ZEROTIER_MAKEFILE"
-if grep -q 'LUCI_DEPENDS:.*+cloudflared' "$CLOUDFLARED_MAKEFILE"; then
-    echo "Cloudflared daemon dependency was not removed from LuCI package." >&2
-    exit 1
-fi
-if grep -q 'LUCI_DEPENDS:.*+zerotier' "$ZEROTIER_MAKEFILE"; then
-    echo "ZeroTier daemon dependency was not removed from LuCI package." >&2
-    exit 1
-fi
-
-echo "ZWRT LuCI VPN menu and daemon dependency adjustments applied."
-# ZWRT implements the vlmcsd TARGET_CC_NOCACHE fix upstream.
+diy_luci_remove_dependency "$ZEROTIER_MAKEFILE" zerotier

@@ -127,7 +127,6 @@ jobs:
         id: get_info
         if: inputs.config_name != ''
         env:
-          CONFIG_NAME: ${{ inputs.config_name }}
           CONFIG_PATH: ${{ steps.get_repo_info.outputs.config_path }}
         shell: bash
         run: |

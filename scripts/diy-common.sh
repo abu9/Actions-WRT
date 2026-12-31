@@ -1,30 +1,28 @@
 #!/usr/bin/env bash
 
-diy_handle_conflict() {
+# Shared helper functions used by device-specific DIY scripts.
+
+# Fail fast when a clone destination already exists. GitHub Actions runs these
+# scripts without an interactive terminal, so conflicts must not prompt or skip.
+diy_git_handle_conflict() {
     local localdir="$1"
-    if [[ -d "$localdir" ]]; then
-        if [[ "${OVERWRITE_ALL:-}" == "1" ]]; then
-            rm -rf -- "$localdir"
-        elif [[ "${SKIP_ALL:-}" == "1" ]]; then
-            echo "Skipping $localdir"
-            return 1
-        else
-            echo -n "Directory $localdir already exists. Overwrite? [Y] Yes  [A] Yes to All  [N] No  [L] No to All  [S] Suspend  [?] Help (default is \"Y\"): "
-            local choice
-            read -r choice
-            case "$choice" in
-                Y|y ) rm -rf -- "$localdir" ;;
-                N|n ) echo "Skipping $localdir"; return 1 ;;
-                A|a ) rm -rf -- "$localdir"; export OVERWRITE_ALL=1 ;;
-                L|l ) echo "Skipping $localdir"; export SKIP_ALL=1; return 1 ;;
-                S|s ) echo "Suspending script"; exit 1 ;;
-                * ) echo "Invalid choice"; return 1 ;;
-            esac
-        fi
+    if [[ -e "$localdir" || -L "$localdir" ]]; then
+        echo "Error: Git clone target already exists: $localdir" >&2
+        return 1
     fi
 }
 
-git_sparse_clone() {
+# Clone the complete repository into the directory derived from its URL.
+diy_git_clone() {
+    local localdir
+    localdir="$(basename "$1" .git)"
+    diy_git_handle_conflict "$localdir" || return 1
+    git clone --depth 1 --filter=blob:none "$1"
+}
+
+# Clone only selected paths from a repository using sparse checkout.
+# On failure, remove the temporary clone and return a non-zero status.
+diy_git_sparse_clone() {
     local branch="$1"
     local rurl="$2"
     local localdir="$3"
@@ -32,78 +30,136 @@ git_sparse_clone() {
     local path
     shift 3
 
-    diy_handle_conflict "$localdir" || return 1
+    diy_git_handle_conflict "$localdir" || return 1
+    diy_git_handle_conflict "$tempdir" || return 1
+
     echo "Cloning into temporary directory $tempdir"
-    git clone -b "$branch" --depth 1 --filter=blob:none --sparse "$rurl" "$tempdir" || {
-        echo "Clone failed" >&2
-        rm -rf -- "$tempdir"
+    if ! git clone -b "$branch" --depth 1 --filter=blob:none --sparse "$rurl" "$tempdir"; then
+        echo "Clone failed: $rurl" >&2
+        rm -rf -- "$tempdir" || echo "Warning: failed to remove $tempdir" >&2
         return 1
-    }
-    (
+    fi
+
+    # This block is used in an if condition, so check each critical command
+    # explicitly instead of relying on errexit inside the subshell.
+    if ! (
         cd "$tempdir" || exit 1
-        git sparse-checkout init --cone
-        git sparse-checkout set "$@"
-        mkdir -p "../$localdir"
+        git sparse-checkout init --cone || exit 1
+        git sparse-checkout set "$@" || exit 1
+        mkdir -p "../$localdir" || exit 1
         for path in "$@"; do
-            mkdir -p "../$localdir/$(dirname "$path")"
-            mv -n -- "$path" "../$localdir/$path"
+            mkdir -p "../$localdir/$(dirname "$path")" || exit 1
+            mv -n -- "$path" "../$localdir/$path" || exit 1
             if [[ -f "../$localdir/$path/Makefile" ]]; then
                 # shellcheck disable=SC2016
-                sed -i 's|include ../../luci.mk|include $(TOPDIR)/feeds/luci/luci.mk|' "../$localdir/$path/Makefile"
+                sed -i 's|include ../../luci.mk|include $(TOPDIR)/feeds/luci/luci.mk|' "../$localdir/$path/Makefile" || exit 1
             fi
         done
-    ) || {
-        rm -rf -- "$tempdir"
+    ); then
+        echo "Sparse checkout or extraction failed: $rurl" >&2
+        rm -rf -- "$tempdir" || echo "Warning: failed to remove $tempdir" >&2
+        # The destination may contain partially extracted files; remove it as well.
+        rm -rf -- "$localdir" || echo "Warning: failed to remove $localdir" >&2
         return 1
-    }
+    fi
+
     echo "Cleaning up temporary directory $tempdir"
     rm -rf -- "$tempdir"
 }
 
-git_clone() {
-    local localdir
-    localdir="$(basename "$1" .git)"
-    diy_handle_conflict "$localdir" || return 1
-    git clone --depth 1 --filter=blob:none "$1"
-}
-
-diy_setup_custom_feed() {
-    local adguardhome_owner="$1"
-    local custom_feed_path="$PWD/customfeed"
-
-    if ! grep -Fqx "src-link custom $custom_feed_path" feeds.conf.default; then
-        sed -i "1isrc-link custom $custom_feed_path" feeds.conf.default
-    fi
-
-    mkdir -p "$custom_feed_path"
-    cd "$custom_feed_path" || exit 1
-
-    git_sparse_clone master "https://github.com/immortalwrt/packages" "main_pkgs" lang/perl
-    git_sparse_clone master "https://github.com/immortalwrt/luci" "main_luci" applications/luci-app-filemanager
-
-    git_clone https://github.com/tty228/luci-app-wechatpush
-    git_clone "https://github.com/$adguardhome_owner/luci-app-adguardhome"
-    git_clone https://github.com/gSpotx2f/luci-app-log
-
-    case "${REPO_URL:-}" in
-        immortalwrt/immortalwrt)
-            git apply "${GITHUB_WORKSPACE:?}/patchs/0001-fix-default-settings-depends.patch"
-            git_sparse_clone master "https://github.com/openwrt/packages" "officialpkgs" libs/libffi
-            ;;
-    esac
-}
-
+# Change the default LAN address used by generated network configuration.
 diy_set_default_ip() {
     sed -i 's/192.168.1.1/192.168.2.254/g' package/base-files/files/bin/config_generate
 }
 
-diy_apply_vlmcsd_patch() {
-    case "${REPO_URL:-}" in
-        openwrt/openwrt|immortalwrt/immortalwrt)
-            patch -p1 -d feeds/packages < "${GITHUB_WORKSPACE:?}/patchs/vlmcsd.patch"
-            ;;
-        *)
-            echo "Skipping vlmcsd patch for ${REPO_URL:-unknown}."
-            ;;
-    esac
+# Move a LuCI application's menu entry to a different menu path.
+# Arguments: menu JSON file, current path, replacement path.
+diy_luci_app_menu_path_replacement() {
+    local file="$1"
+    local search_text="$2"
+    local replacement_text="$3"
+    local temp_file line replaced=0
+
+    if [[ ! -f "$file" ]]; then
+        echo "File not found: $file" >&2
+        return 1
+    fi
+    if [[ -z "$search_text" ]]; then
+        echo "Search text must not be empty." >&2
+        return 1
+    fi
+
+    temp_file="$(mktemp "${file}.tmp.XXXXXX")" || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == *"$search_text"* ]]; then
+            line="${line//"$search_text"/"$replacement_text"}"
+            replaced=1
+        fi
+        printf '%s\n' "$line"
+    done < "$file" > "$temp_file" || {
+        rm -f -- "$temp_file"
+        return 1
+    }
+
+    if (( replaced == 0 )); then
+        rm -f -- "$temp_file"
+        echo "Text not found in $file: $search_text" >&2
+        return 1
+    fi
+
+    chmod --reference="$file" "$temp_file" || {
+        rm -f -- "$temp_file"
+        return 1
+    }
+    mv -f -- "$temp_file" "$file"
+}
+
+# Remove one exact package dependency from a LuCI application's LUCI_DEPENDS.
+diy_luci_remove_dependency() {
+    local makefile="$1"
+    local package_name="$2"
+    local temp_file
+
+    if [[ ! -f "$makefile" ]]; then
+        echo "Makefile not found: $makefile" >&2
+        return 1
+    fi
+    if [[ ! "$package_name" =~ ^[A-Za-z0-9_.+-]+$ ]]; then
+        echo "Invalid package name: $package_name" >&2
+        return 1
+    fi
+
+    temp_file="$(mktemp "${makefile}.tmp.XXXXXX")" || return 1
+    if ! awk -v dependency="+$package_name" '
+        /^[[:space:]]*LUCI_DEPENDS[[:space:]]*:=/ {
+            match($0, /^[[:space:]]*LUCI_DEPENDS[[:space:]]*:=/)
+            prefix = substr($0, 1, RLENGTH)
+            remainder = substr($0, RLENGTH + 1)
+            count = split(remainder, tokens, /[[:space:]]+/)
+            rebuilt = prefix
+            for (i = 1; i <= count; i++) {
+                if (tokens[i] == "") continue
+                if (tokens[i] == dependency) {
+                    removed = 1
+                    continue
+                }
+                if (rebuilt != prefix) rebuilt = rebuilt " "
+                rebuilt = rebuilt tokens[i]
+            }
+            print rebuilt
+            next
+        }
+        { print }
+        END { if (!removed) exit 2 }
+    ' "$makefile" > "$temp_file"; then
+        rm -f -- "$temp_file"
+        echo "LUCI_DEPENDS entry +$package_name not found in $makefile." >&2
+        return 1
+    fi
+
+    chmod --reference="$makefile" "$temp_file" || {
+        rm -f -- "$temp_file"
+        return 1
+    }
+    mv -f -- "$temp_file" "$makefile"
 }

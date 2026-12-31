@@ -62,9 +62,6 @@ on:
       author:
         required: true
         type: string
-      config_name:
-        description: 'Config file name'
-        type: string
       config_path:
         description: 'Resolved path to the selected device configuration'
         type: string
@@ -155,12 +152,12 @@ jobs:
         id: get_info
         if: inputs.build_full == true || inputs.build_kernel == true || inputs.build_sdk == true
         env:
-          CONFIG_NAME: ${{ inputs.config_name }}
+          CONFIG_PATH: ${{ inputs.config_path }}
         shell: bash
         run: |
           set -eo pipefail
-          test -f "$CONFIG_NAME"
-          mv -- "$CONFIG_NAME" .config
+          test -f "$CONFIG_PATH"
+          mv -- "$CONFIG_PATH" .config
 
           if [ "$(grep -ic '^CONFIG_TARGET_MULTI_PROFILE=y' .config)" -eq 1 ]
           then
