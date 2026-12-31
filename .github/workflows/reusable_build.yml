@@ -64,6 +64,7 @@ on:
         type: string
       config_path:
         description: 'Resolved path to the selected device configuration'
+        required: true
         type: string
       debug:
         type: boolean
