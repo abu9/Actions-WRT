@@ -32,5 +32,15 @@ diy_git_clone https://github.com/gSpotx2f/luci-app-log
 
 # Additional libffi source is required only by the ImmortalWrt build path.
 if [[ "${REPO_URL:-}" == "immortalwrt/immortalwrt" ]]; then
-    diy_git_sparse_clone master "https://github.com/openwrt/packages" "officialpkgs" libs/libffi
+    # Match the OpenWrt packages branch to the ImmortalWrt release series.
+    # The current packages master branch no longer contains libs/libffi.
+    if [[ "${REPO_BRANCH:-}" =~ ^openwrt-([0-9]+\.[0-9]+)$ ]]; then
+        LIBFFI_BRANCH="$REPO_BRANCH"
+    elif [[ "${REPO_BRANCH:-}" =~ ^v([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
+        LIBFFI_BRANCH="openwrt-${BASH_REMATCH[1]}"
+    else
+        echo "Cannot map ImmortalWrt branch to an OpenWrt packages release: ${REPO_BRANCH:-<missing>}" >&2
+        exit 1
+    fi
+    diy_git_sparse_clone "$LIBFFI_BRANCH" "https://github.com/openwrt/packages" "officialpkgs" libs/libffi
 fi

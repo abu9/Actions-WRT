@@ -465,6 +465,7 @@ jobs:
         working-directory: openwrt
         env:
           REPO_URL: ${{ inputs.repo_url }}
+          REPO_BRANCH: ${{ inputs.repo_branch }}
           CONFIG_PATH: ${{ inputs.config_path }}        
         run: |
           # `su buildbot -c` does not inherit runner-only environment variables.
