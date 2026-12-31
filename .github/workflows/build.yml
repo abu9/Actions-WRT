@@ -298,6 +298,7 @@ jobs:
     with:
       source_branch: ${{ github.event.client_payload.source_branch || inputs.source_branch || 'immortalwrt/immortalwrt@openwrt-25.12' }}
       config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
+      config_path: ${{ needs.determine_targets.outputs.config_path }}
       source_commit: ${{ needs.tools_fingerprint.outputs.source_commit }}
       target: ${{ needs.determine_targets.outputs.target }}
       subtarget: ${{ needs.determine_targets.outputs.subtarget }}
