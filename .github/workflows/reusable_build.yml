@@ -680,7 +680,6 @@ jobs:
           touch "$SYSTEM_CCACHE_CONF"
 
           echo compiler_type=gcc >> "$SYSTEM_CCACHE_CONF"
-          echo max_size=0 >> "$SYSTEM_CCACHE_CONF"
           echo depend_mode=true >> "$SYSTEM_CCACHE_CONF"
           echo sloppiness=file_macro,locale,time_macros >> "$SYSTEM_CCACHE_CONF"
 

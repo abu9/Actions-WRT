@@ -98,7 +98,6 @@ jobs:
           touch staging_dir/host/etc/ccache.conf
           {
             echo compiler_type=gcc
-            echo max_size=0
             echo depend_mode=true
             echo sloppiness=file_macro,locale,time_macros
           } >> staging_dir/host/etc/ccache.conf
