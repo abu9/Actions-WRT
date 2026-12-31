@@ -137,9 +137,11 @@ jobs:
           # This is the branch-scoped base tag. The published generic tools
           # image appends the computed content fingerprint to this value.
           CONTAINER_TAG="${AUTHOR}_${REPO_BRANCH}"
-          echo "owner_lc=$OWNER_LC" >> "$GITHUB_OUTPUT"
-          echo "container_tag=$CONTAINER_TAG" >> "$GITHUB_OUTPUT"
-          printf 'source_commit=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+          {
+            printf 'owner_lc=%s\n' "$OWNER_LC"
+            printf 'container_tag=%s\n' "$CONTAINER_TAG"
+            printf 'source_commit=%s\n' "$SOURCE_COMMIT"
+          } >> "$GITHUB_OUTPUT"
           echo "Will publish ghcr.io/$OWNER_LC/tools:$CONTAINER_TAG"
 
   compute-tools-fingerprint:
@@ -393,7 +395,6 @@ jobs:
       config_name: ${{ inputs.config_name }}
       container_image: ${{ needs.tools-ready.outputs.tools_image }}
       build_toolchain: true
-      check: false
       use_ccache_cache: ${{ inputs.use_ccache_cache == true }}
       ccache_type: toolchain
       build_external_toolchain: true

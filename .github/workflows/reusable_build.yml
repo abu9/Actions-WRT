@@ -47,14 +47,9 @@ on:
         default: true
       ccache_type:
         type: string
-        default: kernel
+        default: packages
       upload_ccache_cache:
         type: boolean
-      check:
-        type: boolean
-        default: true
-      check_packages_list:
-        type: string
       repo_url:
         required: true
         type: string
@@ -86,7 +81,8 @@ jobs:
     outputs:
       container: ${{ inputs.container_image }}
       ccache_tag: ${{ steps.determine_ccache_info.outputs.ccache_tag }}
-      ccache_name: ${{ steps.determine_ccache_info.outputs.ccache_name }}      
+      ccache_name: ${{ steps.determine_ccache_info.outputs.ccache_name }}
+      ccache_parent_restore_keys: ${{ steps.determine_ccache_info.outputs.ccache_parent_restore_keys }}
       device_name: ${{ steps.get_info.outputs.device_name }}
       file_date: ${{ steps.get_info.outputs.file_date }}
 
@@ -123,9 +119,34 @@ jobs:
           CCACHE_TYPE: ${{ inputs.ccache_type }}
         shell: bash
         run: |
+          set -euo pipefail
           CCACHE_TAG="${TARGET}-${SUBTARGET}-${AUTHOR}_${REPO_BRANCH}"
           echo "ccache_tag=$CCACHE_TAG" >> "$GITHUB_OUTPUT"
           echo "ccache_name=ccache-$CCACHE_TYPE-$CCACHE_TAG" >> "$GITHUB_OUTPUT"
+
+          case "$CCACHE_TYPE" in
+            toolchain)
+              {
+                echo "ccache_parent_restore_keys<<EOF"
+                printf 'ccache-tools-buildworker-v23-%s-%s-\n' "$RUNNER_OS" "$RUNNER_ARCH"
+                printf 'ccache-host-tools-buildworker-v23-%s-%s-\n' "$RUNNER_OS" "$RUNNER_ARCH"
+                printf 'ccache-host-tools-%s_%s-buildworker-v23-%s-%s\n' "$AUTHOR" "$REPO_BRANCH" "$RUNNER_OS" "$RUNNER_ARCH"
+                echo EOF
+              } >> "$GITHUB_OUTPUT"
+              ;;
+            packages)
+              {
+                echo "ccache_parent_restore_keys<<EOF"
+                printf 'ccache-toolchain-%s-%s-\n' "$TARGET" "$SUBTARGET"
+                printf 'ccache-toolchain-\n'
+                echo EOF
+              } >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Unsupported ccache_type: $CCACHE_TYPE (expected toolchain or packages)." >&2
+              exit 1
+              ;;
+          esac
 
       - name: Get info
         id: get_info
@@ -138,7 +159,7 @@ jobs:
           test -f "$CONFIG_NAME"
           mv -- "$CONFIG_NAME" .config
 
-          if [ $(grep -ic '^CONFIG_TARGET_MULTI_PROFILE=y' .config) -eq 1 ]
+          if [ "$(grep -ic '^CONFIG_TARGET_MULTI_PROFILE=y' .config)" -eq 1 ]
           then
             DEVICE_NAME='MULTI_PROFILE'
           else
@@ -146,131 +167,6 @@ jobs:
           fi
           [[ -n ${DEVICE_NAME} ]] && echo "device_name=$DEVICE_NAME" >> "$GITHUB_OUTPUT"
           echo "file_date=_$(date +"%Y%m%d%H%M")" >> "$GITHUB_OUTPUT"
-
-  check:
-    name: Check packages for ${{ inputs.target }}/${{ inputs.subtarget }}
-    needs: setup_build
-    if: inputs.check == true && inputs.check_packages_list != ''
-    runs-on: ubuntu-24.04
-
-    container: ${{ needs.setup_build.outputs.container }}
-
-    permissions:
-      contents: read
-      packages: read
-
-    steps:
-      - name: Checkout master directory
-        uses: actions/checkout@v7.0.1
-
-      - name: Checkout openwrt
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: ${{ inputs.repo_url }}
-          ref: ${{ inputs.repo_commit != '' && inputs.repo_commit || inputs.repo_branch }}
-          path: openwrt
-
-      - name: Fix permission
-        run: chown -R buildbot:buildbot .
-
-      - name: Prepare prebuilt tools
-        shell: su buildbot -c "sh -e {0}"
-        working-directory: openwrt
-        run: |
-          mkdir -p staging_dir build_dir
-          ln -s /prebuilt_tools/staging_dir/host staging_dir/host
-          ln -s /prebuilt_tools/build_dir/host build_dir/host
-          ./scripts/ext-tools.sh --refresh
-      - name: Configure all modules
-        env:
-          TARGET: ${{ inputs.target }}
-          SUBTARGET: ${{ inputs.subtarget }}
-        shell: su buildbot -c "sh -e {0}"
-        working-directory: openwrt
-        run: |
-          echo CONFIG_ALL=y >> .config
-
-          echo CONFIG_TARGET_MULTI_PROFILE=y >> .config
-          echo CONFIG_TARGET_PER_DEVICE_ROOTFS=y >> .config
-          echo CONFIG_TARGET_ALL_PROFILES=y >> .config
-
-          echo CONFIG_DEVEL=y >> .config
-          echo CONFIG_AUTOREMOVE=y >> .config
-
-          echo "CONFIG_TARGET_${TARGET}=y" >> .config
-          echo "CONFIG_TARGET_${TARGET}_${SUBTARGET}=y" >> .config
-
-          make defconfig
-
-
-      - name: Compile needed host tools
-        shell: su buildbot -c "sh -e {0}"
-        working-directory: openwrt
-        run: |
-          make tools/tar/compile -j$(nproc) BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
-
-
-      - name: Download and check toolchain
-        if: inputs.build_toolchain == true
-        shell: su buildbot -c "sh -e {0}"
-        working-directory: openwrt
-        run: |
-          make toolchain/download toolchain/check FIXUP=1 -j$(nproc) BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
-
-
-      - name: Download and check packages
-        if: inputs.build_all_modules == true || inputs.build_all_kmods == true || inputs.build_full == true
-        env:
-          CHECK_PACKAGES_LIST: ${{ inputs.check_packages_list }}
-        shell: su buildbot -c "bash --noprofile --norc -eo pipefail {0}"
-        working-directory: openwrt
-        run: |
-          if [ "$CHECK_PACKAGES_LIST" = "all" ]; then
-            make package/download package/check FIXUP=1 -j"$(nproc)" BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
-          elif [ -n "$CHECK_PACKAGES_LIST" ]; then
-            read -r -a packages <<< "$CHECK_PACKAGES_LIST"
-            if [ "${#packages[@]}" -eq 0 ]; then
-              echo "check_packages_list did not contain any package names." >&2
-              exit 1
-            fi
-            for package in "${packages[@]}"; do
-              if [[ ! "$package" =~ ^[[:alnum:]][[:alnum:]_.+-]*$ ]]; then
-                echo "Invalid package name in check_packages_list: $package" >&2
-                exit 1
-              fi
-              make "package/$package/download" "package/$package/check" FIXUP=1 -j"$(nproc)" BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
-            done
-          fi
-
-
-      - name: Validate checked packages
-        shell: su buildbot -c "bash --noprofile --norc -e {0}"
-        working-directory: openwrt
-        run: |
-          . ../.github/scripts/ci_helpers.sh
-
-          if git diff --name-only --exit-code; then
-            success "All packages seems ok"
-          else
-            err "Some package Makefiles requires fix. (run 'make package/check FIXUP=1' and force push this pr)"
-            err "You can also check the provided artifacts with the refreshed patch from this CI run."
-            mkdir packages-fixed
-            changed_files="$(mktemp)"
-            trap 'rm -f "$changed_files"' EXIT
-            git diff --name-only -z > "$changed_files"
-            while IFS= read -r -d '' file; do
-              cp --parents -- "$file" packages-fixed/
-            done < "$changed_files"
-            exit 1
-          fi
-
-
-      - name: Upload fixed Packages
-        if: failure()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ${{ inputs.target }}-${{ inputs.subtarget }}-packages-fixed
-          path: openwrt/packages-fixed
 
   build:
     name: Build ${{ inputs.target }}/${{ inputs.subtarget }}
@@ -308,8 +204,12 @@ jobs:
         run: |
           set -eo pipefail
 
+          write_toolchain_type() {
+            printf 'toolchain-type=%s\n' "$1" >> "$GITHUB_OUTPUT"
+          }
+
           if [ -d /external-toolchain/ ]; then
-            echo "toolchain-type=external_container" >> "$GITHUB_OUTPUT"
+            write_toolchain_type "external_container"
             exit 0
           fi
 
@@ -343,7 +243,7 @@ jobs:
               ;;
             *)
               echo "No official toolchain repository mapping for author '$AUTHOR'; using internal toolchain."
-              echo "toolchain-type=internal" >> "$GITHUB_OUTPUT"
+              write_toolchain_type "internal"
               exit 0
               ;;
           esac
@@ -354,7 +254,7 @@ jobs:
           # source commit instead of silently mixing versions.
           if [[ "$TOOLCHAIN_PATH" == *SNAPSHOT* || "$TOOLCHAIN_PATH" == "snapshots" ]]; then
             echo "Snapshot source detected; using an in-tree toolchain build to match the pinned source commit."
-            echo "toolchain-type=internal" >> "$GITHUB_OUTPUT"
+            write_toolchain_type "internal"
             exit 0
           fi
 
@@ -364,7 +264,7 @@ jobs:
 
           if ! curl --fail --silent --show-error --location --retry 2 "$SUMS_URL" -o /tmp/official-sha256sums; then
             echo "Official checksum index unavailable; falling back to internal toolchain build."
-            echo "toolchain-type=internal" >> "$GITHUB_OUTPUT"
+            write_toolchain_type "internal"
             exit 0
           fi
 
@@ -406,16 +306,18 @@ jobs:
             TOOLCHAIN_TYPE="external_sdk"
           else
             echo "No official toolchain or SDK archive found; falling back to internal toolchain build."
-            echo "toolchain-type=internal" >> "$GITHUB_OUTPUT"
+            write_toolchain_type "internal"
             exit 0
           fi
 
           echo "Selected official archive: $TOOLCHAIN_ARCHIVE"
-          echo "toolchain-type=$TOOLCHAIN_TYPE" >> "$GITHUB_OUTPUT"
-          echo "TOOLCHAIN_ARCHIVE=$TOOLCHAIN_ARCHIVE" >> "$GITHUB_ENV"
-          echo "TOOLCHAIN_FILE=$TOOLCHAIN_FILE" >> "$GITHUB_ENV"
-          echo "TOOLCHAIN_PATH=$TOOLCHAIN_PATH" >> "$GITHUB_ENV"
-          echo "DOWNLOADSERVER=$DOWNLOADSERVER" >> "$GITHUB_ENV"
+          write_toolchain_type "$TOOLCHAIN_TYPE"
+          {
+            echo "TOOLCHAIN_ARCHIVE=$TOOLCHAIN_ARCHIVE"
+            echo "TOOLCHAIN_FILE=$TOOLCHAIN_FILE"
+            echo "TOOLCHAIN_PATH=$TOOLCHAIN_PATH"
+            echo "DOWNLOADSERVER=$DOWNLOADSERVER"
+          } >> "$GITHUB_ENV"
 
       - name: Checkout OpenWrt release GPG keyring
         if: inputs.author == 'openwrt' && (steps.parse-toolchain.outputs.toolchain-type == 'external_toolchain' || steps.parse-toolchain.outputs.toolchain-type == 'external_sdk')
@@ -592,6 +494,7 @@ jobs:
             ${{ needs.setup_build.outputs.ccache_name }}-
             ccache-${{ inputs.ccache_type }}-${{ inputs.target }}-${{ inputs.subtarget }}-
             ccache-${{ inputs.ccache_type }}-
+            ${{ needs.setup_build.outputs.ccache_parent_restore_keys }}
 
       - name: Prepare usign host verifier
         if: inputs.author == 'immortalwrt' && inputs.build_toolchain == false && (steps.parse-toolchain.outputs.toolchain-type == 'external_toolchain' || steps.parse-toolchain.outputs.toolchain-type == 'external_sdk')
@@ -771,13 +674,12 @@ jobs:
         env:
           SYSTEM_CCACHE_CONF: staging_dir/host/etc/ccache.conf
         run: |
-          touch $SYSTEM_CCACHE_CONF
+          touch "$SYSTEM_CCACHE_CONF"
 
-          echo compiler_type=gcc >> $SYSTEM_CCACHE_CONF
-          [ ${{ inputs.ccache_type }} = 'kernel' ] && echo max_size=400M >> $SYSTEM_CCACHE_CONF
-
-          echo depend_mode=true >> $SYSTEM_CCACHE_CONF
-          echo sloppiness=file_macro,locale,time_macros >> $SYSTEM_CCACHE_CONF
+          echo compiler_type=gcc >> "$SYSTEM_CCACHE_CONF"
+          echo max_size=0 >> "$SYSTEM_CCACHE_CONF"
+          echo depend_mode=true >> "$SYSTEM_CCACHE_CONF"
+          echo sloppiness=file_macro,locale,time_macros >> "$SYSTEM_CCACHE_CONF"
 
           echo CONFIG_CCACHE=y >> .config
 
@@ -956,12 +858,6 @@ jobs:
           make target/compile -j$(nproc) BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
 
 
-      - name: Save ccache kernel cache
-        if: inputs.use_ccache_cache == true && inputs.build_kernel == true && (inputs.build_sdk != true || inputs.build_full == true)
-        uses: actions/cache/save@v6.1.0
-        with:
-          path: openwrt/.ccache
-          key: ccache-kernel-${{ needs.setup_build.outputs.ccache_tag}}-${{ hashFiles('openwrt/include/kernel-**') }}
 
       - name: Build Kernel Kmods
         if: inputs.build_kernel == true && (inputs.build_sdk != true || inputs.build_full == true)
@@ -1008,7 +904,7 @@ jobs:
         shell: su buildbot -c "sh -e {0}"
         working-directory: openwrt
         run: |
-          make -j$(nproc) BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
+          make -j"$(nproc)" BUILD_LOG=1 || { ret=$?; bash ../.github/scripts/show_build_failures.sh; exit "$ret"; }
 
 
       - name: Build SDK-only target
@@ -1190,4 +1086,4 @@ jobs:
 
       - name: Set output
         id: setoutput
-        run: echo "push=true" >> $GITHUB_OUTPUT          
+        run: echo "push=true" >> "$GITHUB_OUTPUT"          

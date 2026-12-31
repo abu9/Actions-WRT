@@ -106,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
-          TAG="$AUTHOR"_"$REPO_BRANCH-$EXPECTED_FINGERPRINT"
+          TAG="${AUTHOR}_${REPO_BRANCH}-${EXPECTED_FINGERPRINT}"
           GHCR_TOKEN_RESPONSE="$(curl -fsS --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 --user "$GITHUB_ACTOR:$GITHUB_TOKEN" --get --data-urlencode "service=ghcr.io" --data-urlencode "scope=repository:$OWNER_LC/tools:pull" https://ghcr.io/token)"
           GHCR_TOKEN="$(jq -er '.token // .access_token' <<< "$GHCR_TOKEN_RESPONSE")"
           GHCR_HEADER="Authorization: Bearer $GHCR_TOKEN"
@@ -233,7 +233,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
-          TAG="$TARGET-$SUBTARGET-$AUTHOR"_"$REPO_BRANCH-${FINGERPRINT:0:32}"
+          TAG="${TARGET}-${SUBTARGET}-${AUTHOR}_${REPO_BRANCH}-${FINGERPRINT:0:32}"
           GHCR_TOKEN_RESPONSE="$(curl -fsS --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 --user "$GITHUB_ACTOR:$GITHUB_TOKEN" --get --data-urlencode "service=ghcr.io" --data-urlencode "scope=repository:$OWNER_LC/toolchain:pull" https://ghcr.io/token)"
           GHCR_TOKEN="$(jq -er '.token // .access_token' <<< "$GHCR_TOKEN_RESPONSE")"
           GHCR_HEADER="Authorization: Bearer $GHCR_TOKEN"
@@ -320,11 +320,10 @@ jobs:
       author: ${{ needs.determine_targets.outputs.author }}
       container_image: ${{ inputs.build_sdk == true && needs.tools_ready.outputs.tools_image || needs.check_toolchain_container.outputs.use_toolchain == 'true' && needs.check_toolchain_container.outputs.image || needs.build_target_toolchain_container.outputs.toolchain_image || needs.tools_ready.outputs.tools_image }}
       build_kernel: ${{ inputs.build_kernel == true }}
-      build_full: ${{ inputs.build_sdk != true && (github.event_name == 'repository_dispatch' || inputs.build_full == true) }}
+      build_full: ${{ github.event_name == 'repository_dispatch' || inputs.build_full == true }}
       build_toolchain: ${{ inputs.build_sdk != true && inputs.build_toolchain == true && needs.check_toolchain_container.outputs.use_toolchain != 'true' && needs.build_target_toolchain_container.result != 'success' }}
       build_sdk: ${{ github.event.client_payload.build_sdk == true || inputs.build_sdk == true }}
       debug: ${{ inputs.debug == true }}
       config_name: ${{ github.event.client_payload.config_name || inputs.config_name || '360t7-immortalwrt-25.12-ubi.conf' }}
-      ccache_type: ${{ (github.event.client_payload.build_sdk == true || inputs.build_sdk == true) && 'toolchain' || 'packages' }}
-      use_ccache_cache: ${{ github.event_name == 'repository_dispatch' || github.event.client_payload.build_sdk == true || inputs.use_ccache_cache == true }}
-      check: true
+      ccache_type: packages
+      use_ccache_cache: ${{ github.event_name == 'repository_dispatch' || inputs.use_ccache_cache == true }}

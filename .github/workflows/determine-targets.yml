@@ -133,9 +133,11 @@ jobs:
             fi
           done
           SOURCE_COMMIT="$(git rev-parse HEAD)"
-          printf 'source_commit=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
-          printf 'target=%s\n' "$TARGET" >> "$GITHUB_OUTPUT"
-          printf 'subtarget=%s\n' "$SUBTARGET" >> "$GITHUB_OUTPUT"
+          {
+            printf 'source_commit=%s\n' "$SOURCE_COMMIT"
+            printf 'target=%s\n' "$TARGET"
+            printf 'subtarget=%s\n' "$SUBTARGET"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Show configuration
         if: inputs.config_name != ''

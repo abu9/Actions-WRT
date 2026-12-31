@@ -79,10 +79,11 @@ jobs:
         with:
           path: openwrt/.ccache
           # Put stable worker/runner compatibility dimensions before the branch-scoped tag.
-          key: ccache-host-tools-buildworker-v23-${{ runner.os }}-${{ runner.arch }}-${{ inputs.ccache_tag }}
+          key: ccache-tools-buildworker-v23-${{ runner.os }}-${{ runner.arch }}-${{ inputs.ccache_tag }}
           # Reuse across source branches only when worker/runtime and runner match.
           # Retain a same-branch fallback for caches saved with the legacy key layout.
           restore-keys: |
+            ccache-tools-buildworker-v23-${{ runner.os }}-${{ runner.arch }}-
             ccache-host-tools-buildworker-v23-${{ runner.os }}-${{ runner.arch }}-
             ccache-host-tools-${{ inputs.ccache_tag }}-buildworker-v23-${{ runner.os }}-${{ runner.arch }}
 
@@ -97,6 +98,7 @@ jobs:
           touch staging_dir/host/etc/ccache.conf
           {
             echo compiler_type=gcc
+            echo max_size=0
             echo depend_mode=true
             echo sloppiness=file_macro,locale,time_macros
           } >> staging_dir/host/etc/ccache.conf
