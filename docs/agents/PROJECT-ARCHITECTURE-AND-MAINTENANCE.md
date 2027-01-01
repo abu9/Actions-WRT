@@ -114,11 +114,20 @@ See the SDK-only reference for its specific target sequence and LLVM-BPF notes.
 
 | Branch | Intended content |
 |---|---|
-| `main` | Production workflows, scripts, device configs, patches |
-| `test/*` | Mocks, fixtures, test-only workflows, experimental validation |
+| `main` | Production baseline: workflows, scripts, device configs, and patches approved for use |
+| `work/<purpose>` | Production implementation for one focused feature or fix; normally contains no test-only assets |
+| `test/<purpose>-YYYYMMDD` | The exact production candidate from its corresponding work branch, plus mocks, fixtures, and test-only workflows |
 | `agents` | Agent instructions and durable project references only |
 
-Promote only approved production files from test branches. Never merge the `agents` branch wholesale into `main`.
+Normal feature flow:
+
+1. Create the work branch from the current `main` baseline and record that baseline SHA.
+2. Implement production changes on work. Keep tests and fixtures that exist only to validate the change on test.
+3. Before a test branch is used to validate a work change, ensure it contains the exact work commit under test. Prefer creating test from that work commit. If test-first work already exists, synchronize the work commit into test without discarding its test-only files.
+4. Make production fixes on work, then synchronize the updated work commit into test and rerun affected checks. Do not fix production behavior only on test.
+5. Promote approved production changes from work to main. Never promote test-only assets or merge the test branch wholesale.
+
+A test branch may contain production code by design: that code is the implementation being exercised, not test-only content. The separation is based on file/change purpose, not on requiring the test branch to contain tests alone.
 
 ## 10. Operator commands and information handling
 

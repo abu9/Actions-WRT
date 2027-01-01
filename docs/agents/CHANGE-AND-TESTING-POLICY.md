@@ -34,18 +34,27 @@ This gate is mandatory before changing any file on the `agents` branch.
 
 ## 3. Branch and promotion rules
 
-- Start from current `main` unless the user specifies another base. Use a focused working branch.
+### Task-scoped work and test branches
+
+- Start from the current `main` unless the user specifies another base. Record the base SHA and the initial work/test branch HEADs.
+- Use one focused `work/<purpose>` branch for production implementation. Use `test/<purpose>-YYYYMMDD` when the task needs committed mocks, fixtures, test-only workflows, or an isolated validation branch.
+- An explicit request to implement, fix, or add a feature authorizes routine operations within that task's scope on its work/test branches: create the branches, make coherent commits, synchronize work into test, update those branches, and run agreed low-cost validation. Do not request separate approval for every normal step.
+- A request to review, investigate, explain, or propose a plan is read-only unless the user also authorizes implementation. Keep branch names, files, and changes within the named task.
+- Keep production implementation on work. Test contains the exact work commit being tested plus test-only assets. A test branch created before the production candidate must receive the relevant work commit before its tests are treated as validation of that implementation.
+- When work changes, synchronize the updated work commit into test without discarding test-only files, then rerun the affected tests. Make production fixes on work, not only on test. Use a non-destructive merge or cherry-pick strategy appropriate to the existing graph; do not reset or rewrite a published test branch as a shortcut.
+- Test branches are validation environments, not promotion sources. Promote approved production changes from work; never merge test wholesale into main.
+- Keep agent documentation on `agents`. A specific user request to update agent documentation authorizes changes and ordinary coherent commits on `agents` for that documentation task only; it does not authorize production changes or promotion to main.
+
+### Commits, promotion, and exceptional operations
+
 - Group changes into coherent, reviewable commits. Prepare the complete contents of all files belonging to a change set before committing; never let the number of commits track the number of files, API calls, tool invocations, or edits. A cohesive multi-file change usually belongs in one commit. Multiple commits are appropriate for genuinely independent changes, meaningful milestones, separately reviewable units, or when requested. Do not combine unrelated work solely to lower the count.
 - Do not impose a fixed commit-count target on any branch, including `agents`. The `agents` branch is documentation-only, but may contain multiple commits for distinct, coherent updates. Do not reset it to a single root commit on every update.
 - If a branch's commit count grows unusually quickly (for example, dozens of commits in a short period), pause further writes and inspect the graph, messages, changed-file overlap, and write mechanism. Identify accidental per-file/per-operation commits versus genuinely separate work. Fix the process first; consolidate only fragmented commits that belong to the same coherent change set, and retain meaningful independent commits.
 - For a multi-file change intended as one commit, avoid sequential GitHub Contents API writes because each file operation creates its own commit. Prepare the blobs and publish one tree/commit, then move the branch ref once with an expected-SHA check.
+- Updating `main` is a promotion step and always requires separate explicit user confirmation. Before asking, present the current main HEAD, exact production files/diff to promote from work, validation results including checks not run, and the proposed commit/merge method. Recheck main immediately before promotion.
 - Do not create, open, or use pull requests unless the user explicitly requests a PR. A PR is not a default review, approval, or promotion gate for this repository.
-- Authorization to implement, edit, or validate a change is not authorization to commit or publish it. Before creating a commit or moving a remote branch, present the target branch and current HEAD, the complete final diff and file scope, validation results (including checks not run), and the proposed commit message. Proceed only after the user explicitly confirms the commit and target-branch update. The confirmation applies only to that reviewed diff and target; obtain confirmation again if either changes.
-- After that confirmation, commit the approved changes directly to the confirmed target branch without creating a PR. A no-PR instruction alone does not authorize committing or updating a remote branch.
-- Use `test/<purpose>-YYYYMMDD` for mocks, fixtures, temporary validation, and test-only workflows.
-- Do not merge a test branch wholesale. Inspect its complete diff and promote only explicitly approved production changes.
-- Keep agent documentation on `agents`; do not copy it into production automatically.
-- Do not force-update or rewrite history without explicit authorization for that operation. Use an expected-SHA/lease check when moving a ref.
+- Force-push, history rewrite, branch deletion, workflow-run/cache/artifact deletion, and real build dispatch are outside routine task authorization and require separate explicit authorization. Keep expected-SHA/lease checks when moving refs.
+- Do not impose a review pause after every ordinary work/test commit. Report the resulting commits, branch heads, checks, and any remaining blockers at meaningful task milestones.
 
 ## 4. Change classes and minimum checks
 
