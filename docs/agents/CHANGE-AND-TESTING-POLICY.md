@@ -39,7 +39,7 @@ This gate is mandatory before changing any file on the `agents` branch.
 2. Review the proposed change against the complete current guidance. Check for existing coverage, contradictions, duplication, unnecessary scope, privacy issues, and whether each requirement is specific and enforceable.
 3. Prefer correcting or clarifying an existing rule over appending another rule. Keep the change to the minimum necessary files and wording. Do not add task notes, speculative guidance, or historical details unless they are needed as a reusable reference.
 4. If the proposal conflicts with existing guidance, duplicates it without adding value, or cannot be made sufficiently precise and concise, stop and resolve the proposal with the user before editing.
-5. After editing, review the complete diff and re-read all four documents for consistency, cross-references, and accidental duplication. Report the exact files and checks. Documentation edits are not committed or published until the separate commit authorization requirement in Section 3 is satisfied.
+5. After editing, review the complete diff and re-read all four documents for consistency, cross-references, and accidental duplication. Report the exact files and checks, then wait for the user's explicit authorization to commit and push the reviewed changes to `agents`. Approval of the proposed content alone is not publication authorization. Approval applies only to the exact reviewed diff; any subsequent content change requires renewed approval before publication.
 
 ## 3. Branch and promotion rules
 
@@ -48,12 +48,12 @@ This gate is mandatory before changing any file on the `agents` branch.
 - Start one focused `work/<purpose>` branch from the current `main` unless the user specifies another base. Record the base SHA and the initial HEAD of each branch actually used.
 - Keep only production implementation on `work/*`. Do not add persistent regression-test files or test infrastructure to `work/*` or `main`. Create validation scripts, fixtures, and mock workflows only for the current change; keep committed temporary validation assets on `test/*`, or run uncommitted/local checks without adding them to a production branch.
 - Create `test/<purpose>-YYYYMMDD` only when validation genuinely needs isolation, such as temporary fixtures, a mock workflow with branch-specific triggers or permissions, an alternate candidate, or a separate validation job graph. Base it on the exact work commit under test and keep only validation-specific assets there.
-- An explicit request to implement, fix, or add a feature authorizes routine operations within that task's scope on work and, when needed, test: create the required branch, make coherent commits, synchronize work into an active test branch, update those branches, and run agreed low-cost validation. Do not request separate approval for every normal step.
+- An explicit request to implement, fix, or add a feature authorizes routine operations within that task's scope on `work/*` and, when needed, `test/*`: create the required branches, make coherent commits, push task branches, synchronize work into an active test branch, and run agreed low-cost validation. Do not request separate approval for each normal step. This does not authorize real builds or operations listed as requiring separate approval below.
 - A request to review, investigate, explain, or propose a plan is read-only unless the user also authorizes implementation. Keep branch names, files, and changes within the named task.
 - When a test branch is used, it must contain the exact work commit being tested plus its test-only assets. A test branch created before the production candidate must receive the relevant work commit before its results count as validation of that implementation.
 - If work changes while the test branch is active, synchronize the updated work commit into test without discarding test-only files, then rerun affected checks. Make production fixes on work, not only on test. Use a non-destructive merge or cherry-pick strategy appropriate to the existing graph; do not reset or rewrite a published test branch as a shortcut.
 - Test branches are disposable validation environments, not promotion sources. Promote only approved production implementation from work; never promote temporary tests, fixtures, mock workflows, or test-only configuration, and never merge test wholesale into main.
-- Keep agent documentation on `agents`. A specific user request to update agent documentation authorizes changes and ordinary coherent commits on `agents` for that documentation task only; it does not authorize production changes or promotion to main.
+- Keep agent documentation on `agents`. A specific user request to update agent documentation authorizes editing the relevant files on `agents` for that documentation task only. Commit and push are permitted only after the user explicitly approves the reviewed diff under Section 2. This does not authorize production changes or promotion to `main`.
 
 ### Commits, promotion, and exceptional operations
 
@@ -63,7 +63,7 @@ This gate is mandatory before changing any file on the `agents` branch.
 - For a multi-file change intended as one commit, avoid sequential GitHub Contents API writes because each file operation creates its own commit. Prepare the blobs and publish one tree/commit, then move the branch ref once with an expected-SHA check.
 - Updating `main` is a promotion step and always requires separate explicit user confirmation. Before asking, present the current main HEAD, exact production files/diff to promote from work, validation results including checks not run, and the proposed commit/merge method. Recheck main immediately before promotion.
 - Do not create, open, or use pull requests unless the user explicitly requests a PR. A PR is not a default review, approval, or promotion gate for this repository.
-- Force-push, history rewrite, branch deletion, workflow-run/cache/artifact deletion, and real build dispatch are outside routine task authorization and require separate explicit authorization. Keep expected-SHA/lease checks when moving refs.
+- Real build dispatch requires the authorization in Section 5. Published remote-ref rewrites and resource deletion require the separate authorization and safeguards in Section 10. Keep expected-SHA/lease checks when moving refs.
 - Do not impose a review pause after every ordinary work/test commit. Report the resulting commits, branch heads, checks, and any remaining blockers at meaningful task milestones.
 
 ## 4. Change classes and minimum checks
@@ -88,8 +88,10 @@ A real compilation or build-workflow dispatch is not the default validation step
 
 - Run a real build only when the user explicitly requests it or explicitly authorizes the proposed operation. Do not treat general approval of code changes or mock tests as build authorization.
 - Authorization is limited to the stated source/ref, configuration, target, build mode, and workflow event. It does not authorize a broader mode, another target, or a duplicate run.
-- Before dispatch, state the actual job path and compile targets, the relevant Host Tools/Target Toolchain cache implications, possible cache-miss builds, and why lower-cost checks are insufficient. Verify these against the live workflow; do not assume cache hits.
+- Before requesting authorization, disclose the actual job path and compile targets, the relevant Host Tools/Target Toolchain cache implications and possible cache-miss builds, why lower-cost checks are insufficient, and all material external side effects, including conditional package/container publication, artifact uploads, and cache mutations. Verify these against the live workflow; do not assume cache hits.
 - Choose the narrowest build that proves the requirement. SDK-only authorization does not authorize full firmware, and a single-target authorization does not authorize additional targets.
+- Push authorization does not authorize a real build triggered by that push. Do not push a ref if the resulting event would start an unauthorized real build; obtain build authorization first or use a non-triggering method.
+- One explicit authorization may cover the described build and its disclosed side effects. Any independently gated destructive operation must be expressly included in that authorization.
 - Do not use an old successful run to validate a newer commit. Retry only after identifying and correcting the failure cause; avoid duplicate runs for unchanged inputs.
 
 ## 6. Validation ladder
@@ -170,7 +172,7 @@ SDK-only is not zero-compilation: internal Toolchain and SDK targets still compi
 
 ## 8. Workflow events
 
-Do not assume a push or merge triggers a workflow. Read the live `on:` configuration and job conditions. Check event-specific input overrides; an automated dispatch event may force a different build mode from a manual dispatch.
+Before pushing, opening or updating a PR, or merging, inspect the live workflow events, branch/path filters, job conditions, and downstream dispatches for the resulting event. Apply Section 5 to any resulting real-build path. Check event-specific input overrides; an automated dispatch event may force a different build mode from a manual dispatch.
 
 ## 9. Reporting and evidence
 
@@ -185,9 +187,9 @@ For each material check, record branch/commit, upstream SHA if applicable, input
 
 ## 10. Promotion and destructive operations
 
-Before a direct update, verify required checks, inspect the final diff, confirm only approved files are included, and recheck the target branch HEAD. Obtain explicit user authorization. Do not introduce a PR as an intermediate step unless the user explicitly asks for one.
+Before promoting to `main` or updating a remote ref outside the authorization already granted for the task, verify required checks, inspect the final diff, confirm only approved files are included, and recheck the target ref. Obtain explicit user authorization. Routine `work/*` and `test/*` updates follow Section 3; agent-documentation publication follows Section 2. Do not introduce a PR as an intermediate step unless the user explicitly asks for one.
 
-Before deleting branches, runs, caches, artifacts, or releases, list the exact targets and preview the operation. Do not rely on partial pagination. Do not clean up or rewrite history merely because it appears obsolete.
+Before force-updating a published remote ref (rewriting published history) or deleting branches, workflow runs, caches, artifacts, releases, or release assets, obtain explicit authorization. List the exact targets and preview the operation before execution. Do not rely on partial pagination. Do not clean up or rewrite history merely because it appears obsolete.
 
 ## 11. Privacy and document hygiene
 
