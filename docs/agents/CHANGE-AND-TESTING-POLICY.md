@@ -9,6 +9,7 @@ Use this policy for Actions-WRT changes. Prove the required behavior with the lo
 - Make the smallest change that fixes a demonstrated problem.
 - Preserve existing architecture and user-selected behavior.
 - Keep production implementation separate from validation assets. Tests are temporary, scoped to the current change, and must not become persistent repository tests; keep isolated validation assets on `test/*` and agent documentation on `agents`.
+- Run applicable checks yourself in GitHub-hosted Actions whenever remote execution is available. Do not substitute user-side local Docker or shell execution for Agent-run validation.
 - Never describe an unrun check as PASS or a mock as a real build.
 
 ### Implementation simplicity
@@ -80,7 +81,7 @@ This gate is mandatory before changing any file on the `agents` branch.
 | Package/device behavior | Package/config checks and a target-specific integration build when necessary |
 | Signing/release | Positive and negative verification of signatures, checksums, permissions, and outputs |
 
-If a required check cannot run, report BLOCKED or NOT RUN with the reason.
+If a required check cannot run, report BLOCKED or NOT RUN with the reason. Run the required checks yourself; do not ask the user to execute local commands as a substitute.
 
 ## 5. Real-build authorization gate
 
@@ -112,7 +113,7 @@ Incident example (2026-12-31): the Target Toolchain cache-hit path skipped conta
 
 ### Level 1 — Static checks
 
-For workflow files, run actionlint. The repository has used this container invocation with ShellCheck integration:
+For workflow files, run actionlint. Prefer a GitHub-hosted runner with actionlint and ShellCheck available. The following container invocation is a previously used implementation, not a requirement to run Docker locally:
 
 ```bash
 docker run --rm \
@@ -134,6 +135,11 @@ When practical, test the actual production function or extracted workflow script
 - Include a success case and a meaningful failure case.
 - Make extraction fail if the production step is removed or materially changed.
 - Keep temporary mock workflows path-filtered to their isolated test branch and relevant files. Do not add a permanent test suite or CI test path for a one-off change. Remove or let temporary validation assets expire after the change has been validated; retain only the production implementation.
+- First inspect existing workflow triggers and job conditions for a safe way to validate the candidate. If none applies, use a temporary `push`-triggered workflow on an isolated `test/*` branch. Do not add a permanent test workflow or use a trigger that can start an unauthorized build or publication.
+- The test workflow must explicitly check out and verify the exact production candidate SHA under test, not implicitly test its own workflow commit. Record both the candidate SHA and the workflow run's event/head SHA; do not treat them as interchangeable.
+- Before pushing the test branch, inspect every workflow that could match the push event, including branch/path filters and downstream dispatches. Ensure no unauthorized build, publication, or other side effect can be triggered.
+- After starting a check, wait for completion and inspect the relevant job logs. On failure, identify the first substantive error, fix the production implementation on `work/*`, synchronize the candidate to the test branch, and rerun affected checks. Do not ask the user to execute the test locally.
+- If remote execution is unavailable or cannot be safely triggered, report BLOCKED or NOT RUN with the exact reason. Never use an earlier run or a different candidate SHA as proof.
 
 A mock proves only the behavior it exercises. It does not prove upstream builds, real archive contents, container availability, or GitHub artifact upload.
 
@@ -183,7 +189,7 @@ Use these labels:
 - **BLOCKED:** an explicit permission, service, or input issue prevented the check.
 - **NOT RUN:** it was not attempted.
 
-For each material check, record branch/commit, upstream SHA if applicable, inputs/config/target, run link/ID when relevant, result, what it proves, and what remains unverified. Do not report a mock/static PASS as build success or infer upload success from a local copy step.
+For each material check, record the production candidate branch/SHA, workflow event/head SHA when different, upstream SHA if applicable, inputs/config/target, run link/ID, result, what it proves, and what remains unverified. Do not report a mock/static PASS as build success or infer upload success from a local copy step.
 
 ## 10. Promotion and destructive operations
 
