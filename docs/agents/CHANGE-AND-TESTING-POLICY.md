@@ -8,7 +8,7 @@ Use this policy for Actions-WRT changes. Prove the required behavior with the lo
 - Prefer official documentation and source for the exact upstream revision.
 - Make the smallest change that fixes a demonstrated problem.
 - Preserve existing architecture and user-selected behavior.
-- Keep production changes and durable regression tests together; isolate temporary test-only assets and agent documentation separately.
+- Keep production implementation separate from validation assets. Tests are temporary, scoped to the current change, and must not become persistent repository tests; keep isolated validation assets on `test/*` and agent documentation on `agents`.
 - Never describe an unrun check as PASS or a mock as a real build.
 
 ## 2. Before editing
@@ -37,13 +37,13 @@ This gate is mandatory before changing any file on the `agents` branch.
 ### Task-scoped work and optional test branches
 
 - Start one focused `work/<purpose>` branch from the current `main` unless the user specifies another base. Record the base SHA and the initial HEAD of each branch actually used.
-- By default, keep the production implementation and its durable regression tests together on work. A test file belongs with the feature when it provides ongoing coverage for the shipped behavior; do not split branches solely because tests are present.
+- Keep only production implementation on `work/*`. Do not add persistent regression-test files or test infrastructure to `work/*` or `main`. Create validation scripts, fixtures, and mock workflows only for the current change; keep committed temporary validation assets on `test/*`, or run uncommitted/local checks without adding them to a production branch.
 - Create `test/<purpose>-YYYYMMDD` only when validation genuinely needs isolation, such as temporary fixtures, a mock workflow with branch-specific triggers or permissions, an alternate candidate, or a separate validation job graph. Base it on the exact work commit under test and keep only validation-specific assets there.
 - An explicit request to implement, fix, or add a feature authorizes routine operations within that task's scope on work and, when needed, test: create the required branch, make coherent commits, synchronize work into an active test branch, update those branches, and run agreed low-cost validation. Do not request separate approval for every normal step.
 - A request to review, investigate, explain, or propose a plan is read-only unless the user also authorizes implementation. Keep branch names, files, and changes within the named task.
 - When a test branch is used, it must contain the exact work commit being tested plus its test-only assets. A test branch created before the production candidate must receive the relevant work commit before its results count as validation of that implementation.
 - If work changes while the test branch is active, synchronize the updated work commit into test without discarding test-only files, then rerun affected checks. Make production fixes on work, not only on test. Use a non-destructive merge or cherry-pick strategy appropriate to the existing graph; do not reset or rewrite a published test branch as a shortcut.
-- Test branches are validation environments, not promotion sources. Promote approved production changes and their durable regression tests from work; never merge test wholesale into main.
+- Test branches are disposable validation environments, not promotion sources. Promote only approved production implementation from work; never promote temporary tests, fixtures, mock workflows, or test-only configuration, and never merge test wholesale into main.
 - Keep agent documentation on `agents`. A specific user request to update agent documentation authorizes changes and ordinary coherent commits on `agents` for that documentation task only; it does not authorize production changes or promotion to main.
 
 ### Commits, promotion, and exceptional operations
@@ -122,7 +122,7 @@ When practical, test the actual production function or extracted workflow script
 - Assert exact files, content, paths, exit codes, and important invocations.
 - Include a success case and a meaningful failure case.
 - Make extraction fail if the production step is removed or materially changed.
-- Keep temporary mock workflows path-filtered to their isolated test branch and relevant files. Durable regression tests should live with the implementation on work and use the repository's normal test/CI path where practical.
+- Keep temporary mock workflows path-filtered to their isolated test branch and relevant files. Do not add a permanent test suite or CI test path for a one-off change. Remove or let temporary validation assets expire after the change has been validated; retain only the production implementation.
 
 A mock proves only the behavior it exercises. It does not prove upstream builds, real archive contents, container availability, or GitHub artifact upload.
 

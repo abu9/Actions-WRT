@@ -115,19 +115,19 @@ See the SDK-only reference for its specific target sequence and LLVM-BPF notes.
 | Branch | Intended content |
 |---|---|
 | `main` | Production baseline: workflows, scripts, device configs, and patches approved for use |
-| `work/<purpose>` | One focused production change, including durable regression tests that should remain with and protect the implementation |
-| `test/<purpose>-YYYYMMDD` | Optional isolated validation branch containing the exact work candidate plus temporary fixtures, mock workflows, or experimental validation assets |
+| `work/<purpose>` | One focused production change; no persistent test files or test-only workflow assets |
+| `test/<purpose>-YYYYMMDD` | Optional isolated validation branch containing the exact work candidate plus temporary, change-specific fixtures, scripts, mock workflows, or experimental validation assets |
 | `agents` | Agent instructions and durable project references only |
 
 Normal feature flow:
 
 1. Create one focused work branch from the current `main` baseline and record that baseline SHA.
-2. Implement the production change and its durable regression tests on work. A test file belongs on work when it provides ongoing coverage for the shipped behavior; do not create a separate branch merely because a change includes tests.
-3. Create a test branch only when validation needs isolation—for example, temporary fixtures, a mock workflow with branch-specific triggers or permissions, an alternate implementation, or a separate validation job graph. Base it on the exact work commit being tested, then add only the test-specific assets.
+2. Implement only the production change on work. Do not add persistent regression tests or permanent test infrastructure, even when the tests cover shipped behavior.
+3. Create a test branch when validation assets must be committed or an isolated workflow is needed. Base it on the exact work commit being tested, then add only temporary assets for this change. Local, uncommitted checks may be used when sufficient.
 4. If the work implementation changes while the isolated test branch is still in use, synchronize the updated work commit into test without discarding its test-only assets, then rerun the affected checks. Make production fixes on work, not only on test.
-5. Promote the approved work change, including its durable regression tests, to main. Never promote temporary test-only assets or merge the test branch wholesale.
+5. Promote only the approved production implementation from work to main. Never promote temporary test-only assets or merge the test branch wholesale.
 
-A test branch is an optional validation environment, not the default home for tests. The distinction is whether an asset is part of the durable regression coverage for the implementation or exists only to support an isolated validation run.
+Tests are performed for the current change only. Validation scripts, fixtures, and mock workflows are temporary task assets, not maintained project tests; they must remain outside work and main.
 
 ## 10. Operator commands and information handling
 
