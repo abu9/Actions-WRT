@@ -1054,14 +1054,54 @@ jobs:
           name: SDK_builder_${{ inputs.target }}_${{ inputs.subtarget }}${{ needs.setup_build.outputs.file_date }}
           path: openwrt/sdk-artifact
 
+      - name: Stage build artifacts
+        id: stage_artifacts
+        if: ${{ !cancelled() && inputs.build_full == true }}
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          SUBTARGET: ${{ inputs.subtarget }}
+          BIN_DIR: openwrt/bin
+          OUTPUT_DIR: artifact-staging
+        run: bash .github/scripts/stage_build_artifacts.sh
+
       - name: Upload Firmware
-        if: inputs.build_full == true
+        if: inputs.build_full == true && steps.stage_artifacts.outputs.has_firmware == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: OpenWrt_firmware_${{ needs.setup_build.outputs.device_name }}${{ needs.setup_build.outputs.file_date }}
-          path: |
-            openwrt/bin/**
-            !openwrt/bin/targets/${{ inputs.target }}/${{ inputs.subtarget }}/*-sdk-*.tar.zst
+          path: artifact-staging/firmware
+          compression-level: 0
+
+      - name: Upload Packages and kmods
+        if: ${{ !cancelled() && inputs.build_full == true && steps.stage_artifacts.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: OpenWrt_packages_kmods_${{ needs.setup_build.outputs.device_name }}${{ needs.setup_build.outputs.file_date }}
+          path: artifact-staging/packages-kmods
+          compression-level: 0
+
+      - name: Upload Build Extras
+        if: ${{ !cancelled() && inputs.build_full == true && steps.stage_artifacts.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: OpenWrt_build_extras_${{ needs.setup_build.outputs.device_name }}${{ needs.setup_build.outputs.file_date }}
+          path: artifact-staging/build-extras
+          compression-level: 0
+
+      - name: Upload sha256sums
+        if: inputs.build_full == true && steps.stage_artifacts.outputs.has_sha256sums == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: OpenWrt_sha256sums_${{ needs.setup_build.outputs.device_name }}${{ needs.setup_build.outputs.file_date }}
+          path: artifact-staging/sha256sums
+
+      - name: Upload sha256sums.sig
+        if: inputs.build_full == true && steps.stage_artifacts.outputs.has_sha256sums_sig == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: OpenWrt_sha256sums_sig_${{ needs.setup_build.outputs.device_name }}${{ needs.setup_build.outputs.file_date }}
+          path: artifact-staging/sha256sums-sig
 
       - name: Set output
         id: setoutput
