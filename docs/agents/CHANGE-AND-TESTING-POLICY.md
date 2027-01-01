@@ -11,6 +11,15 @@ Use this policy for Actions-WRT changes. Prove the required behavior with the lo
 - Keep production implementation separate from validation assets. Tests are temporary, scoped to the current change, and must not become persistent repository tests; keep isolated validation assets on `test/*` and agent documentation on `agents`.
 - Never describe an unrun check as PASS or a mock as a real build.
 
+### Implementation simplicity
+
+- Design the control flow and data flow before implementation; identify inputs, outputs, processing stages, and required invariants.
+- Prefer the smallest clear implementation. Avoid repeated traversal, unnecessary intermediate state, wrappers, generic abstractions, and extra logging or defensive checks unless a concrete requirement justifies them.
+- After functional checks pass, perform a separate structural review. Look for removable code, duplicated work, unnecessary functions or variables, and logic that can be combined without weakening correctness, safety, or readability.
+- Treat line count as a review signal, not a target or acceptance threshold. A longer script is acceptable when its distinct responsibilities or required edge cases justify it; shortening alone is not an improvement.
+- Complete both behavioral validation and structural review before considering the change ready.
+
+
 ## 2. Before editing
 
 1. Read the applicable documents on the `agents` branch.
