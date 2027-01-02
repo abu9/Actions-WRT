@@ -99,7 +99,7 @@ jobs:
           {
             echo compiler_type=gcc
             echo depend_mode=true
-            echo sloppiness=file_macro,locale,time_macros
+            echo sloppiness=file_macro,locale,time_macros,include_file_ctime,include_file_mtime
           } >> staging_dir/host/etc/ccache.conf
           chown -R buildbot:buildbot .ccache staging_dir/host/etc/ccache.conf
 
